@@ -1299,6 +1299,44 @@ await page.click('#bulk-apply');
   check('別のタブの保存があっても、触っていない件は変わらず、結果は確認のとおり', tagsOf(d, 'i2') === '["a"]' && tagsOf(d, 'i1') === '["a"]' && tagsOf(d, 'i0') === '["a"]' && (await page.$eval('#bulk-result', (e) => e.textContent)) === '「a」を 1 件に付けました', { d, r: await page.$eval('#bulk-result', (e) => e.textContent) });
 }
 
+// ===== 同じ URL の確認 =====
+// confirm の答えを answer にして、聞かれた文を控える
+const answer = (p, yes) => p.evaluate((y) => { window.asked = []; window.confirm = (m) => { window.asked.push(m); return y; }; }, yes);
+const asked = (p) => p.evaluate(() => window.asked);
+const urls = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).map((b) => b.url));
+await open(page, [bm(0, { url: 'https://dup.example.com/' })]);
+await answer(page, false);
+await add(page, 'D1', 'https://dup.example.com');
+check('追加: 同じ URL(末尾の / の違いは同じ)は確認が出て、キャンセルなら保存しない', (await urls(page)).length === 1 && (await asked(page)).length === 1 && (await asked(page))[0].includes('T0') && (await page.inputValue('#new-title')) === 'D1', { u: await urls(page), a: await asked(page) });
+await answer(page, true);
+await page.click('#add-form button[type=submit]');
+check('追加: 確認で OK なら保存する', (await urls(page)).length === 2, await urls(page));
+await open(page, [bm(0), bm(1)]);
+await answer(page, false);
+await add(page, 'N', 'https://new.example.com');
+check('追加: 違う URL は確認が出ない', (await urls(page)).length === 3 && (await asked(page)).length === 0, await asked(page));
+await page.click('.card--list[data-card-id="i1"] [data-action="edit"]');
+await page.fill('#edit-url', 'https://e0.example.com');
+await page.click('[data-edit-form] button[type=submit]');
+check('編集: 他の行と同じ URL へ変えると確認が出て、キャンセルなら保存しない', (await urls(page))[1] === 'https://e1.example.com' && (await asked(page)).length === 1, { u: await urls(page), a: await asked(page) });
+await open(page, [bm(0), bm(1, { url: 'https://e0.example.com' })]);
+await answer(page, false);
+await page.click('.card--list[data-card-id="i1"] [data-action="edit"]');
+await page.fill('#edit-memo', 'm');
+await page.click('[data-edit-form] button[type=submit]');
+check('編集: URL を変えなければ、重複していても確認は出ない', (await asked(page)).length === 0, await asked(page));
+
+// ===== 左列 =====
+await page.setViewportSize({ width: 1400, height: 900 });
+await open(page, [bm(0, { opens: [Date.now()] })]);
+const side = await page.evaluate(() => ({ recent: !!document.getElementById('recent-sites'), width: Math.round(document.querySelector('.side-col').getBoundingClientRect().width) }));
+check('左列は 300px で、「最近開いたサイト」は無い', !side.recent && side.width === 300, side);
+await page.setViewportSize({ width: 1001, height: 900 });
+await open(page, [bm(0, { loginId: 'u', loginPassword: 'p' })]);
+await page.click('#layout-list-btn');
+const narrow = await page.evaluate(() => ({ side: Math.round(document.querySelector('.side-col').getBoundingClientRect().width), title: Math.round(document.querySelector('.card--list .card-title').getBoundingClientRect().width) }));
+check('幅 1001px は左列が 220px で、リストのタイトルが消えない', narrow.side === 220 && narrow.title >= 60, narrow);
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

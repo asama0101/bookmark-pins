@@ -415,10 +415,10 @@
   /* 左(よく開くサイト) / 中央(件数表示の行と一覧) / 右(詳細)の3列 */
   .layout {
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr) 320px;
+    grid-template-columns: clamp(220px, calc(100vw - 940px), 300px) minmax(0, 1fr) 320px; /* 左列は、中央が狭くなる画面幅では 220px まで縮める */
     justify-content: center;
     gap: 32px;
-    max-width: 1480px;
+    max-width: 1560px;
     margin: 0 auto;
     align-items: start;
     padding: 12px 32px 80px;
@@ -437,8 +437,8 @@
     overflow-y: auto;
     min-width: 0;
   }
-  .side-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; }
-  /* 左列の区画(よく開くサイト・最近開いたサイト)は、枠で囲み、区画の境目を分かりやすくする */
+  .side-col { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+  /* 左列の区画(よく開くサイト)は、枠で囲む */
   .side-col section {
     background: var(--card);
     border: none;
@@ -843,7 +843,7 @@
   #bookmark-list.list-mode .row-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #bookmark-list.list-mode .card--list .card-footer { grid-column: 6; margin-left: 0; }
   @container (max-width: 780px) {
-    #bookmark-list.list-mode .card--list { grid-template-columns: auto auto minmax(0, 1fr) minmax(0, 140px) auto; row-gap: 2px; }
+    #bookmark-list.list-mode .card--list { grid-template-columns: auto auto minmax(120px, 1fr) minmax(0, 140px) auto; row-gap: 2px; }
     #bookmark-list.list-mode .row-grip, #bookmark-list.list-mode .row-check, #bookmark-list.list-mode .seal { grid-row: 1 / 3; }
     #bookmark-list.list-mode .card--list .card-title { grid-column: 3; grid-row: 1; }
     #bookmark-list.list-mode .row-memo-preview { grid-column: 3; grid-row: 2; }
@@ -1019,7 +1019,7 @@
   }
 
   @media (max-width: 1000px) {
-    .layout { grid-template-columns: 200px minmax(0, 1fr); }
+    .layout { grid-template-columns: 300px minmax(0, 1fr); }
     .detail { grid-column: 1 / -1; position: static; max-height: none; }
   }
 
@@ -1128,10 +1128,6 @@
       <h2 class="side-label">よく開くサイト</h2>
       <nav class="top-sites" id="top-sites" aria-label="よく開くサイト"></nav>
     </section>
-    <section id="recent-sites-section" hidden>
-      <h2 class="side-label">最近開いたサイト</h2>
-      <nav class="top-sites" id="recent-sites" aria-label="最近開いたサイト"></nav>
-    </section>
   </div>
   <main class="main">
     <div class="sticky-zone">
@@ -1236,7 +1232,6 @@
   var SUGGEST_MAX = 10; // タグ入力で、入力が空のときに出す既存タグの候補の数
   var RECENT_MS = 28 * 24 * 60 * 60 * 1000; // 「よく開く」の集計期間(28日)
   var TOP_SITES_MAX = 10;
-  var RECENT_SITES_MAX = 10; // 「最近開いたサイト」の件数
   var state = {
     search: '',
     editingId: null,
@@ -1985,7 +1980,6 @@
     // 詳細パネルに出しているブックマークが、削除・絞り込み・検索で見えなくなったら、選択を外す
     if (state.selectedId !== null && visibleIds.indexOf(state.selectedId) === -1) state.selectedId = null;
     renderTopSites();
-    renderRecentSites();
     renderFilterPanel('tag');
     renderFilterPanel('group');
     renderList();
@@ -2154,31 +2148,7 @@
     }).join('');
   }
 
-  // 直近の集計期間に最後に開いたのが新しい順に最大 RECENT_SITES_MAX 件。記録が無ければ区画ごと隠す。
-  // 行は「よく開くサイト」と同じ .top-site なので、押すと開いた日時の記録の対象になる。
-  function renderRecentSites() {
-    var el = document.getElementById('recent-sites');
-    var section = document.getElementById('recent-sites-section');
-    var now = Date.now();
-    var sites = bookmarks
-      .map(function (b) {
-        var t = recentOpens(b, now);
-        return { b: b, last: Math.max.apply(null, t) };
-      })
-      .filter(function (x) { return x.last > 0; })
-      .sort(function (x, y) { return y.last - x.last; })
-      .slice(0, RECENT_SITES_MAX);
-
-    section.hidden = !sites.length;
-    el.innerHTML = sites.map(function (x) {
-      var b = x.b;
-      return '<a class="top-site" href="' + escapeHtml(resolveOpenHref(b)) + '" target="_blank" rel="noopener noreferrer" data-card-id="' + escapeHtml(b.id) + '" title="' + escapeHtml(b.title) + '">' +
-        '<span class="top-site-icon">' + resolveIconHtml(b) + '</span>' +
-        '<span class="top-site-title">' + escapeHtml(b.title) + '</span></a>';
-    }).join('');
-  }
-
-  // タイトルのクリック・Enter・よく開くサイト・最近開いたサイトのどれも、最終的にリンクの click を経由するため、ここで開いた日時を記録する。
+  // タイトルのクリック・Enter・よく開くサイトのどれも、最終的にリンクの click を経由するため、ここで開いた日時を記録する。
   // 保存だけで render() は呼ばない(開く操作を妨げない。よく開くサイトは次の描画で更新される)。
   document.addEventListener('click', function (e) {
     var link = e.target.closest('.card-title a, .top-site, .detail-open');
@@ -3300,6 +3270,7 @@
         alert('URLは http:// / https:// / file:/// / UNC パス(\\\\server\\share)のいずれかで始まる必要があります。');
         return;
       }
+      if (urlKey(url) !== urlKey(b.url) && !confirmDuplicate(url, b.id)) return;
       picker.commit(); // 入力欄に残っている未確定のタグも含める
       b.url = url;
       b.scheme = scheme;
@@ -3326,6 +3297,15 @@
   }
 
   /* ---------- 追加フォーム ---------- */
+
+  // 末尾の / の有無だけが違う URL は、同じとみなす
+  function urlKey(url) { return url.replace(/\/+$/, ''); }
+
+  // 同じ URL のブックマーク(selfId は除く)があれば、保存してよいか聞く。無ければ true
+  function confirmDuplicate(url, selfId) {
+    var dup = bookmarks.find(function (x) { return x.id !== selfId && urlKey(x.url) === urlKey(url); });
+    return !dup || confirm('この URL は「' + dup.title + '」で登録済みです。それでも保存しますか?');
+  }
 
   var addPanel = document.getElementById('add-panel');
   // 見ているページのタイトルと URL を「タイトル+改行+URL」でクリップボードへ入れるブックマークレットのコード(javascript: を除く)
@@ -3377,6 +3357,7 @@
       return;
     }
 
+    if (!confirmDuplicate(url)) return;
     addTagPicker.commit(); // 入力欄に残っている未確定のタグも含める
     var title = newTitleInput.value.trim() || deriveTentativeTitle(url, scheme);
     var domain = deriveDomain(url, scheme);
