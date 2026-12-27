@@ -2872,14 +2872,19 @@
     return current && newName && newName !== current.name ? current : null;
   }
 
+  // 改名の入力と確認を閉じる。保存に失敗したときは呼ばない(入力した名前を残す)
+  function closeRename() {
+    state.editingTag = null;
+    state.confirmRename = null;
+    state.renameDraft = null;
+  }
+
   // oldKey のタグを newName に改名する。別の既存のタグ(比較で同じもの)の名前なら統合になり、表記は既存のものに合わせる。
   // 空・元と同じ名前なら何も変えない。確認の段階は呼び出し側(適用ボタン)で済ませてある。
   function renameTag(oldKey, newName) {
     newName = newName.trim();
-    state.editingTag = null;
-    state.confirmRename = null;
-    state.renameDraft = null;
     if (!renameTarget(oldKey, newName)) {
+      closeRename();
       renderTagManageModal();
       return;
     }
@@ -2892,6 +2897,7 @@
       b.tags = out;
     });
     if (!saveData(bookmarks)) return;
+    closeRename();
     if (state.filterTag === oldKey) state.filterTag = newKey; // 絞り込みは新しい名前へ引き継ぐ
     if (newKey !== oldKey && tagColors[oldKey] !== undefined) { // 色も新しい名前へ引き継ぐ(統合のときは、既存のタグの色を優先する)
       if (tagColors[newKey] === undefined) tagColors[newKey] = tagColors[oldKey];
@@ -2905,11 +2911,11 @@
   }
 
   function deleteTag(key) {
-    state.confirmDeleteTag = null;
     bookmarks.forEach(function (b) {
       b.tags = b.tags.filter(function (t) { return tagKey(t) !== key; });
     });
     if (!saveData(bookmarks)) return;
+    state.confirmDeleteTag = null;
     addTagPicker.tags = addTagPicker.tags.filter(function (t) { return tagKey(t) !== key; });
     render(); // 絞り込み中のタグが消えていれば、render() が絞り込みを外す
   }
@@ -2918,10 +2924,8 @@
   // 空・元と同じ名前なら何も変えない。確認の段階は呼び出し側(適用ボタン)で済ませてある。同名のタグには触れない。
   function renameGroup(oldKey, newName) {
     newName = newName.trim();
-    state.editingTag = null;
-    state.confirmRename = null;
-    state.renameDraft = null;
     if (!renameTarget(oldKey, newName)) {
+      closeRename();
       renderTagManageModal();
       return;
     }
@@ -2932,6 +2936,7 @@
       if (tagKey(b.groupName) === oldKey) b.groupName = finalName;
     });
     if (!saveData(bookmarks)) return;
+    closeRename();
     if (state.filterGroup === oldKey) state.filterGroup = newKey; // 絞り込みは新しい名前へ引き継ぐ
     groupOrder = sanitizeTagOrder(groupOrder.map(function (k) { return k === oldKey ? newKey : k; })); // 並びは新しい名前へ引き継ぐ(統合で重なったら先の位置)
     saveGroupOrder();
@@ -2945,11 +2950,11 @@
 
   // key のグループを、全ブックマークから外す。ブックマークは残る
   function deleteGroup(key) {
-    state.confirmDeleteTag = null;
     bookmarks.forEach(function (b) {
       if (tagKey(b.groupName) === key) b.groupName = '';
     });
     if (!saveData(bookmarks)) return;
+    state.confirmDeleteTag = null;
     render(); // 絞り込み中のグループが消えていれば、render() が絞り込みを外す
   }
 

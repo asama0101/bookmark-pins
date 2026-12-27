@@ -1398,6 +1398,13 @@ for (const [tab, extra] of [['tag', { bookmarks_tag_colors: { t1: 10 } }], ['gro
   await q.click('[data-action="apply-rename"]');
   r = await snap();
   check('保存の失敗: ' + tab + ' の改名で、色と並びが変わらない', r.alerts.length === 1 && r.tagColors === before.tagColors && r.groupColors === before.groupColors && r.order === before.order && JSON.stringify(r.data) === JSON.stringify(before.data), r);
+  const step = { apply: await q.isVisible('[data-action="apply-rename"]') };
+  if (step.apply) {
+    step.text = await q.textContent('.tag-manage-confirm');
+    await q.click('[data-action="cancel-rename"]');
+    step.typed = await q.inputValue('.tag-rename-input');
+  }
+  check('保存の失敗: ' + tab + ' の改名で、確認の段階と入力した名前が残る', step.apply && step.text.includes('longlonglongname') && step.typed === 'longlonglongname', step);
 }
 
 await openFull([bm(0, { tags: ['t1'] })]);
