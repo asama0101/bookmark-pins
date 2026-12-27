@@ -1337,6 +1337,106 @@ await page.click('#layout-list-btn');
 const narrow = await page.evaluate(() => ({ side: Math.round(document.querySelector('.side-col').getBoundingClientRect().width), title: Math.round(document.querySelector('.card--list .card-title').getBoundingClientRect().width) }));
 check('幅 1001px は左列が 220px で、リストのタイトルが消えない', narrow.side === 220 && narrow.title >= 60, narrow);
 
+// ===== 保存の失敗 =====
+// 保存領域を、残り1文字まで埋める
+const fillStorage = (p) => p.evaluate(() => {
+  for (let n = 1024 * 1024, i = 0; n >= 1; ) { try { localStorage.setItem('fill' + i++, 'x'.repeat(n)); } catch (e) { n = Math.floor(n / 2); } }
+});
+const qctx = await browser.newContext();
+const q = await qctx.newPage();
+// 保存領域を空にしてから開き直し、alert と confirm を記録する
+async function openFull(data, extra) {
+  await q.goto(URL_);
+  await q.evaluate((x) => { localStorage.clear(); for (const k in x) localStorage.setItem(k, JSON.stringify(x[k])); }, extra || {});
+  await open(q, data);
+  await q.evaluate(() => { window.alerts = []; window.alert = (m) => window.alerts.push(m); window.asked = []; window.confirm = (m) => { window.asked.push(m); return true; }; });
+}
+const snap = () => q.evaluate(() => ({ alerts: window.alerts, data: JSON.parse(localStorage.getItem('bookmarks_data')),
+  tagColors: localStorage.getItem('bookmarks_tag_colors'), groupColors: localStorage.getItem('bookmarks_group_colors'), order: localStorage.getItem('bookmarks_groups_order') }));
+
+await openFull([bm(0)]);
+await fillStorage(q);
+await add(q, 'NEW');
+await q.click('#add-form button[type=submit]'); // もう一度押す
+const qr = await q.evaluate(() => ({ alerts: window.alerts, asked: window.asked, cards: document.querySelectorAll('.card--list').length }));
+check('保存の失敗: 毎回知らせ、自分を登録済みと言わず、入力が残る', qr.alerts.length === 2 && qr.alerts[0].includes('保存できませんでした') && qr.asked.length === 0 && qr.cards === 1 && (await q.inputValue('#new-title')) === 'NEW', qr);
+
+await openFull([bm(0)]);
+await fillStorage(q);
+await q.click('#select-toggle-btn');
+await q.check('.card--list .row-check');
+await q.click('#select-tag-btn');
+await q.fill('#select-name', 'longtagname');
+await q.click('[data-select-op="add"][data-kind="tag"]');
+await q.click('#select-apply');
+let r = await snap();
+const sel = { result: await q.textContent('#select-result'), pop: await q.isVisible('#select-pop'), apply: await q.isVisible('#select-apply'), tags: r.data[0].tags };
+check('保存の失敗: 選択バーは開いたままで、成功の文言を出さない', sel.result === '' && sel.pop && sel.apply && sel.tags.length === 0, sel);
+
+await openFull([bm(0)]);
+await fillStorage(q);
+await q.click('#tag-manage-open-btn');
+await q.click('[data-manage-tab="tag"]');
+await q.fill('#bulk-new-input', 'longtagname');
+await q.click('#bulk-new-btn');
+await q.check('#bulk-list input[type=checkbox]');
+await q.click('#bulk-apply');
+r = await snap();
+const bulk = { open: await q.isVisible('#bulk-apply'), checked: await q.isChecked('#bulk-list input[type=checkbox]'), result: await q.textContent('#bulk-result'), tags: r.data[0].tags };
+check('保存の失敗: 付け外しの画面は開いたままで、成功の文言を出さない', bulk.open && bulk.checked && bulk.result === '' && bulk.tags.length === 0, bulk);
+
+// 改名: ブックマークが保存できなければ、色と並びは変えない
+for (const [tab, extra] of [['tag', { bookmarks_tag_colors: { t1: 10 } }], ['group', { bookmarks_group_colors: { g1: 10 }, bookmarks_groups_order: ['g1'] }]]) {
+  await openFull([bm(0, { tags: ['t1'], groupName: 'g1' })], extra);
+  await fillStorage(q);
+  const before = await snap();
+  await q.click('#tag-manage-open-btn');
+  await q.click('[data-manage-tab="' + tab + '"]');
+  await q.click('[data-action="edit-tag"]');
+  await q.fill('.tag-rename-input', 'longlonglongname');
+  await q.press('.tag-rename-input', 'Enter');
+  await q.click('[data-action="apply-rename"]');
+  r = await snap();
+  check('保存の失敗: ' + tab + ' の改名で、色と並びが変わらない', r.alerts.length === 1 && r.tagColors === before.tagColors && r.groupColors === before.groupColors && r.order === before.order && JSON.stringify(r.data) === JSON.stringify(before.data), r);
+}
+
+await openFull([bm(0, { tags: ['t1'] })]);
+await fillStorage(q);
+await q.click('#tag-manage-open-btn');
+await q.click('[data-manage-tab="tag"]');
+await q.click('[data-action="toggle-tag-color"]');
+await q.click('[data-action="set-tag-color"][data-hue="140"]');
+r = await snap();
+const swatch = await q.getAttribute('[data-action="set-tag-color"][data-hue="140"]', 'aria-pressed');
+check('保存の失敗: 色を知らせて、保存済みの表示に戻す', r.alerts.length === 1 && swatch === 'false' && r.tagColors === null, { r, swatch });
+
+await openFull([bm(0, { url: 'about:blank#x' })]);
+await fillStorage(q);
+await q.evaluate(() => document.addEventListener('click', (e) => e.preventDefault()));
+await q.click('.card--list .card-title a');
+r = await snap();
+check('保存の失敗: サイトを開くときは知らせない', r.alerts.length === 0 && !r.data[0].opens, r);
+
+await openFull([bm(0)]);
+await fillStorage(q);
+await q.click('.card--list [data-action="edit"]');
+await q.fill('#edit-memo', 'long memo');
+await q.click('[data-edit-form] button[type=submit]');
+const editKept = (await q.isVisible('[data-edit-form]')) && (await q.inputValue('#edit-memo')) === 'long memo';
+await q.evaluate(() => { Object.keys(localStorage).filter((k) => k.startsWith('fill')).forEach((k) => localStorage.removeItem(k)); });
+await q.click('[data-edit-form] button[type=submit]');
+r = await snap();
+check('保存の失敗: 編集フォームが残り、空きができれば保存し直せる', editKept && r.alerts.length === 1 && r.data[0].memo === 'long memo', { editKept, r });
+
+await openFull([bm(0, { tags: ['t1'], groupName: 'g1' })], { bookmarks_tag_colors: { t1: 10 }, bookmarks_group_colors: { g1: 10 }, bookmarks_groups_order: ['g1'] });
+await fillStorage(q);
+const beforeImport = await snap();
+await q.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: [bm(1), bm(2), bm(3)], groupOrder: [], tagColors: {}, groupColors: {} })) });
+await q.waitForFunction(() => window.alerts.length > 0, null, { timeout: 3000 }).catch(() => {});
+r = await snap();
+check('保存の失敗: インポートは何も置き換えない', r.alerts.length === 1 && JSON.stringify(r.data) === JSON.stringify(beforeImport.data) && r.tagColors === beforeImport.tagColors && r.groupColors === beforeImport.groupColors && r.order === beforeImport.order && (await titles(q)).join() === 'T0', r);
+await qctx.close();
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

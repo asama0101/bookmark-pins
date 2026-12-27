@@ -1306,8 +1306,23 @@
     }
   }
 
-  function saveData(data) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  // JSON にして保存する。失敗したら false を返し、quiet でなければ知らせる
+  function store(key, value, quiet) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (e) {
+      if (!quiet) alert('保存できませんでした。ブラウザの保存領域がいっぱいの可能性があります。「エクスポート」で退避してください。');
+      return false;
+    }
+  }
+
+  // 失敗したら bookmarks を保存済みの内容に読み直して(要素はすべて別のオブジェクトになる)、quiet でなければ描き直す
+  function saveData(data, quiet) {
+    if (store(STORAGE_KEY, data, quiet)) return true;
+    bookmarks = loadData();
+    if (!quiet) render();
+    return false;
   }
 
   var bookmarks = loadData();
@@ -1337,7 +1352,7 @@
   var groupOrder = loadGroupOrder();
 
   function saveGroupOrder() {
-    localStorage.setItem(GROUPS_ORDER_KEY, JSON.stringify(groupOrder));
+    if (!store(GROUPS_ORDER_KEY, groupOrder)) groupOrder = loadGroupOrder();
   }
 
   // 一覧の表示('tile' か 'list')。好みなので、ブックマークのデータとは別のキーに持ち、エクスポートには含めない。
@@ -1381,22 +1396,21 @@
     }
     return out;
   }
-  var tagColors = (function () {
-    try { return sanitizeColors(JSON.parse(localStorage.getItem(TAG_COLOR_KEY))); } catch (e) { return Object.create(null); }
-  })();
+  function loadColors(key) {
+    try { return sanitizeColors(JSON.parse(localStorage.getItem(key))); } catch (e) { return Object.create(null); }
+  }
+  var tagColors = loadColors(TAG_COLOR_KEY);
 
   function saveTagColors() {
-    localStorage.setItem(TAG_COLOR_KEY, JSON.stringify(tagColors));
+    if (!store(TAG_COLOR_KEY, tagColors)) tagColors = loadColors(TAG_COLOR_KEY);
   }
 
   // グループごとの色(グループのキー → 色相 0〜359)。タグの色とは別に持つ(同名のタグとグループは別の色にできる)。持ち方はタグの色と同じ
   var GROUP_COLOR_KEY = 'bookmarks_group_colors';
-  var groupColors = (function () {
-    try { return sanitizeColors(JSON.parse(localStorage.getItem(GROUP_COLOR_KEY))); } catch (e) { return Object.create(null); }
-  })();
+  var groupColors = loadColors(GROUP_COLOR_KEY);
 
   function saveGroupColors() {
-    localStorage.setItem(GROUP_COLOR_KEY, JSON.stringify(groupColors));
+    if (!store(GROUP_COLOR_KEY, groupColors)) groupColors = loadColors(GROUP_COLOR_KEY);
   }
 
   function makeId() {
@@ -1760,7 +1774,7 @@
     return plan;
   }
 
-  // 計画を適用する。保存して、再描画する
+  // 計画を適用する。保存して、再描画する。保存できなければ false
   function applyPlan(plan) {
     var byId = Object.create(null);
     bookmarks.forEach(function (b) { byId[b.id] = b; });
@@ -1775,6 +1789,7 @@
       if (isGroup) byId[id].groupName = '';
       else byId[id].tags = byId[id].tags.filter(function (t) { return tagKey(t) !== tagKey(plan.name); });
     });
+    if (!saveData(bookmarks)) return false;
     // 編集フォームを開いている件に変更が入るときは、入力中の下書きも同じ変更にする(あとで保存しても、上書きされない)。入力中のほかの項目は残す
     var draft = state.editDraft;
     if (draft && byId[draft.id]) {
@@ -1788,8 +1803,8 @@
       }
       if ((plan.clear || []).indexOf(draft.id) !== -1) draft.groupName = '';
     }
-    saveData(bookmarks);
     render();
+    return true;
   }
 
   // 新しく入力したタグ名の検査(既存に無い名前にだけ使う)。使えれば null、使えなければ文言。
@@ -1935,7 +1950,11 @@
     if (!text) return;
     state.selectPop = null;
     document.getElementById('select-result').textContent = text;
-    applyPlan(plan); // 保存して render() する。選択は残す
+    if (!applyPlan(plan)) { // 保存して render() する。選択は残す
+      state.selectPop = pop;
+      document.getElementById('select-result').textContent = '';
+      renderSelectPop();
+    }
   });
 
   function setSelected(id, on) {
@@ -2158,7 +2177,7 @@
     if (!b) return;
     var now = Date.now();
     b.opens = recentOpens(b, now).concat(now);
-    saveData(bookmarks);
+    saveData(bookmarks, true); // サイトを開く操作を alert で止めない
   });
 
   // タグの色相(0〜359)。タグ管理で選んだ色があればそれ、なければタグのキーから決める(同じタグはいつも同じ色)
@@ -2630,9 +2649,14 @@
     var plan = bulkPlan();
     var text = describePlan(plan, true);
     if (!text) return;
+    var bulk = state.bulk;
     state.bulk = null;
     bulkResult.textContent = text;
-    applyPlan(plan); // 保存して render() する(モーダルは、一覧の画面で描き直される)
+    if (!applyPlan(plan)) { // 保存して render() する(モーダルは、一覧の画面で描き直される)
+      state.bulk = bulk;
+      bulkResult.textContent = '';
+      renderTagManageModal();
+    }
   });
 
   // 改名の入力の行(タグ・グループ共通)
@@ -2867,6 +2891,7 @@
       b.tags.forEach(function (t) { addTagTo(out, tagKey(t) === oldKey ? finalName : t); });
       b.tags = out;
     });
+    if (!saveData(bookmarks)) return;
     if (state.filterTag === oldKey) state.filterTag = newKey; // 絞り込みは新しい名前へ引き継ぐ
     if (newKey !== oldKey && tagColors[oldKey] !== undefined) { // 色も新しい名前へ引き継ぐ(統合のときは、既存のタグの色を優先する)
       if (tagColors[newKey] === undefined) tagColors[newKey] = tagColors[oldKey];
@@ -2876,7 +2901,6 @@
     var formTags = [];
     addTagPicker.tags.forEach(function (t) { addTagTo(formTags, tagKey(t) === oldKey ? finalName : t); });
     addTagPicker.tags = formTags;
-    saveData(bookmarks);
     render();
   }
 
@@ -2885,8 +2909,8 @@
     bookmarks.forEach(function (b) {
       b.tags = b.tags.filter(function (t) { return tagKey(t) !== key; });
     });
+    if (!saveData(bookmarks)) return;
     addTagPicker.tags = addTagPicker.tags.filter(function (t) { return tagKey(t) !== key; });
-    saveData(bookmarks);
     render(); // 絞り込み中のタグが消えていれば、render() が絞り込みを外す
   }
 
@@ -2907,6 +2931,7 @@
     bookmarks.forEach(function (b) {
       if (tagKey(b.groupName) === oldKey) b.groupName = finalName;
     });
+    if (!saveData(bookmarks)) return;
     if (state.filterGroup === oldKey) state.filterGroup = newKey; // 絞り込みは新しい名前へ引き継ぐ
     groupOrder = sanitizeTagOrder(groupOrder.map(function (k) { return k === oldKey ? newKey : k; })); // 並びは新しい名前へ引き継ぐ(統合で重なったら先の位置)
     saveGroupOrder();
@@ -2915,7 +2940,6 @@
       delete groupColors[oldKey];
       saveGroupColors();
     }
-    saveData(bookmarks);
     render();
   }
 
@@ -2925,7 +2949,7 @@
     bookmarks.forEach(function (b) {
       if (tagKey(b.groupName) === key) b.groupName = '';
     });
-    saveData(bookmarks);
+    if (!saveData(bookmarks)) return;
     render(); // 絞り込み中のグループが消えていれば、render() が絞り込みを外す
   }
 
@@ -3025,7 +3049,7 @@
     if (after) toIdx += 1;
     bookmarks.splice(toIdx, 0, dragged);
     bookmarks.forEach(function (x, i) { x.order = i; });
-    saveData(bookmarks);
+    if (!saveData(bookmarks)) return;
     render();
   }
 
@@ -3272,17 +3296,18 @@
       }
       if (urlKey(url) !== urlKey(b.url) && !confirmDuplicate(url, b.id)) return;
       picker.commit(); // 入力欄に残っている未確定のタグも含める
-      b.url = url;
-      b.scheme = scheme;
-      b.domain = deriveDomain(url, scheme);
-      b.title = form.title.value.trim() || deriveTentativeTitle(url, scheme);
-      b.tags = picker.tags.slice();
-      b.groupName = canonicalGroup(form.group.value);
-      b.loginId = form.loginId.value.trim() || null;
-      b.loginPassword = form.loginPassword.value || null;
-      b.memo = form.memo.value.trim() ? form.memo.value : null;
+      var cur = bookmarks.find(function (x) { return x.id === b.id; }); // 保存に失敗すると bookmarks は作り直されるので、取り直す
+      cur.url = url;
+      cur.scheme = scheme;
+      cur.domain = deriveDomain(url, scheme);
+      cur.title = form.title.value.trim() || deriveTentativeTitle(url, scheme);
+      cur.tags = picker.tags.slice();
+      cur.groupName = canonicalGroup(form.group.value);
+      cur.loginId = form.loginId.value.trim() || null;
+      cur.loginPassword = form.loginPassword.value || null;
+      cur.memo = form.memo.value.trim() ? form.memo.value : null;
 
-      saveData(bookmarks);
+      if (!saveData(bookmarks)) return;
       state.editingId = null;
       render();
     });
@@ -3292,7 +3317,7 @@
     if (!confirm('このブックマークを削除しますか?')) return;
     bookmarks = bookmarks.filter(function (b) { return b.id !== id; });
     bookmarks.forEach(function (x, i) { x.order = i; }); // 欠番を詰める(追加時の order = 件数 が、既存の order と重ならないように)
-    saveData(bookmarks);
+    if (!saveData(bookmarks)) return;
     render();
   }
 
@@ -3379,7 +3404,7 @@
       order: bookmarks.length
     });
 
-    saveData(bookmarks);
+    if (!saveData(bookmarks)) return;
     addForm.reset();
     addTagPicker.set([]);
     addTagPicker.showAll = false;
@@ -3553,10 +3578,10 @@
         return;
       }
       bookmarks = sanitized;
+      if (!saveData(bookmarks)) return;
       groupOrder = importedGroupOrder;
       tagColors = importedColors;
       groupColors = importedGroupColors;
-      saveData(bookmarks);
       saveGroupOrder();
       saveTagColors();
       saveGroupColors();
