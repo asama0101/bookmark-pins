@@ -1229,6 +1229,11 @@
   'use strict';
 
   var STORAGE_KEY = 'bookmarks_data';
+  var GROUPS_ORDER_KEY = 'bookmarks_groups_order';
+  var TAG_COLOR_KEY = 'bookmarks_tag_colors';
+  var GROUP_COLOR_KEY = 'bookmarks_group_colors';
+  var RAW_KEYS = [STORAGE_KEY, GROUPS_ORDER_KEY, TAG_COLOR_KEY, GROUP_COLOR_KEY];
+  var LOCKED_MESSAGE = '保存データを読めず、控えも作れなかったため、保存を止めています。「エクスポート」で元のデータを取り出してください。';
   var SUGGEST_MAX = 10; // タグ入力で、入力が空のときに出す既存タグの候補の数
   var RECENT_MS = 28 * 24 * 60 * 60 * 1000; // 「よく開く」の集計期間(28日)
   var TOP_SITES_MAX = 10;
@@ -1269,7 +1274,28 @@
     return (b.opens || []).filter(function (t) { return now - t <= RECENT_MS; });
   }
 
+  // 読めないデータがあるときの状態。null は通常、'saved' は控えを作れた、'locked' は作れず保存を止めている
+  var loadError = null;
+  var rescuedRaw = null; // 'locked' の間にエクスポートで取り出した、読めない bookmarks_data の文字列
+
+  // 4つのキーの生の文字列を <キー>_broken へ写す。1つでも書けなければ false
+  function backupBroken(raw) {
+    try {
+      // 同じ内容の控えがあれば、写さない(色と並びが空に書き換わったあとで、控えを上書きしないため)
+      if (localStorage.getItem(STORAGE_KEY + '_broken') === raw) return true;
+      RAW_KEYS.slice(1).forEach(function (k) {
+        var v = localStorage.getItem(k);
+        if (v !== null) localStorage.setItem(k + '_broken', v);
+      });
+      localStorage.setItem(STORAGE_KEY + '_broken', raw); // 控えがそろった目印になるので、最後に書く
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function loadData() {
+    loadError = null;
     var raw = null;
     try {
       raw = localStorage.getItem(STORAGE_KEY);
@@ -1300,14 +1326,18 @@
 
       return parsed;
     } catch (e) {
-      // 読めないデータは、次の保存で上書きされて失われないよう、別のキーへ退避する
-      if (raw) { try { localStorage.setItem(STORAGE_KEY + '_broken', raw); } catch (e2) { /* 退避できなくても起動は続ける */ } }
+      // 読めないデータは、次の保存で上書きされて失われないよう、別のキーへ退避する。取り出し済みのデータは、退避しない
+      if (raw && raw !== rescuedRaw) loadError = backupBroken(raw) ? 'saved' : 'locked';
       return [];
     }
   }
 
   // JSON にして保存する。失敗したら false を返し、quiet でなければ知らせる
   function store(key, value, quiet) {
+    if (loadError === 'locked') {
+      if (!quiet) alert(LOCKED_MESSAGE);
+      return false;
+    }
     try {
       localStorage.setItem(key, JSON.stringify(value));
       return true;
@@ -1343,7 +1373,6 @@
   // グループの並び(グループのキー(小文字)の配列)。グループ管理で決める。無ければ空。
   // 旧キー bookmarks_group_order は、旧版で「タグごとの区画の順」(タグのキー)に使っていた。新しい意味では読めないので、起動時に消す。
   // 旧キー bookmarks_tag_order(タグの手動の並び)は廃止した(名前順)ので、これも消す
-  var GROUPS_ORDER_KEY = 'bookmarks_groups_order';
   try { localStorage.removeItem('bookmarks_group_order'); } catch (e) { /* 消せなくても起動は続ける */ }
   try { localStorage.removeItem('bookmarks_tag_order'); } catch (e) { /* 消せなくても起動は続ける */ }
   function loadGroupOrder() {
@@ -1384,7 +1413,6 @@
 
   // タグごとの色(タグのキー → 色相 0〜359)。選んでいない(自動。タグ名から決める)タグは持たない。
   // ブックマークのデータとは別のキーに持ち、エクスポート/インポートには含める。使われなくなったタグは pruneUnusedKeys() が外す
-  var TAG_COLOR_KEY = 'bookmarks_tag_colors';
   var TAG_COLOR_PRESETS = [0, 25, 45, 75, 140, 165, 190, 215, 245, 275, 305, 335]; // タグ管理で選べる基本の色(色相)
   function sanitizeColors(raw) {
     var out = Object.create(null);
@@ -1406,7 +1434,6 @@
   }
 
   // グループごとの色(グループのキー → 色相 0〜359)。タグの色とは別に持つ(同名のタグとグループは別の色にできる)。持ち方はタグの色と同じ
-  var GROUP_COLOR_KEY = 'bookmarks_group_colors';
   var groupColors = loadColors(GROUP_COLOR_KEY);
 
   function saveGroupColors() {
@@ -1654,20 +1681,21 @@
 
   // 使われなくなったタグ・グループ(削除・編集などで消えたもの)を色・グループの並びから外す。変わったときだけ保存する
   function pruneUnusedKeys() {
+    var canSave = !syncingFromStorage && loadError !== 'locked';
     var used = Object.create(null);
     bookmarks.forEach(function (b) { b.tags.forEach(function (t) { used[tagKey(t)] = true; }); });
     Object.keys(tagColors).forEach(function (k) {
-      if (!used[k]) { delete tagColors[k]; if (!syncingFromStorage) saveTagColors(); }
+      if (!used[k]) { delete tagColors[k]; if (canSave) saveTagColors(); }
     });
     var usedGroups = Object.create(null);
     bookmarks.forEach(function (b) { if (b.groupName) usedGroups[tagKey(b.groupName)] = true; });
     Object.keys(groupColors).forEach(function (k) {
-      if (!usedGroups[k]) { delete groupColors[k]; if (!syncingFromStorage) saveGroupColors(); }
+      if (!usedGroups[k]) { delete groupColors[k]; if (canSave) saveGroupColors(); }
     });
     var keptGroups = groupOrder.filter(function (k) { return usedGroups[k]; });
     if (keptGroups.length !== groupOrder.length) {
       groupOrder = keptGroups;
-      if (!syncingFromStorage) saveGroupOrder();
+      if (canSave) saveGroupOrder();
     }
   }
 
@@ -2379,7 +2407,9 @@
             ? '<div class="search-no-results">' + escapeHtml(filterLabel + ' の中に該当がありません。') +
               ' <button type="button" class="btn-quiet" data-action="clear-filter">解除して全件から検索</button></div>'
             : '<div class="search-no-results">条件に一致するブックマークがありません。絞り込みか検索をクリアしてください。</div>')
-        : '<div class="search-no-results">ブックマークがありません。「+ 追加」から登録してください。</div>';
+        : '<div class="search-no-results">' + (loadError === 'locked' ? LOCKED_MESSAGE
+          : loadError === 'saved' ? '保存データを読めませんでした。元の内容は、ブラウザ内に退避しました(README の「困ったとき」を参照)。'
+          : 'ブックマークがありません。「+ 追加」から登録してください。') + '</div>';
     var clearFilterBtn = container.querySelector('[data-action="clear-filter"]');
     if (clearFilterBtn) clearFilterBtn.addEventListener('click', clearFilter);
 
@@ -3531,16 +3561,30 @@
   /* ---------- エクスポート / インポート ---------- */
 
   document.getElementById('export-btn').addEventListener('click', function () {
-    var blob = new Blob([JSON.stringify({ version: 4, bookmarks: bookmarks, groupOrder: groupOrder, tagColors: tagColors, groupColors: groupColors }, null, 2)], { type: 'application/json' });
+    var locked = loadError === 'locked';
+    var content = { version: 4, bookmarks: bookmarks, groupOrder: groupOrder, tagColors: tagColors, groupColors: groupColors };
+    if (locked) { // 保存を止めている間は、読めない元の文字列をそのまま取り出す
+      content = {};
+      RAW_KEYS.forEach(function (k) {
+        var v = localStorage.getItem(k);
+        if (v !== null) content[k] = v;
+      });
+    }
+    var blob = new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     var stamp = new Date().toISOString().slice(0, 10);
     a.href = url;
-    a.download = 'bookmarks-export-' + stamp + '.json';
+    a.download = 'bookmarks-' + (locked ? 'broken-' : 'export-') + stamp + '.json';
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+    if (locked) { // 取り出したので、保存を再開する
+      rescuedRaw = content[STORAGE_KEY];
+      loadError = null;
+      render();
+    }
   });
 
   var importInput = document.getElementById('import-file');

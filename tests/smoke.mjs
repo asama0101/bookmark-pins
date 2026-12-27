@@ -3,6 +3,7 @@
 import { chromium } from 'playwright';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 const URL_ = pathToFileURL(resolve('bookmarks.html')).href;
 const KEY = 'bookmarks_data';
@@ -1443,6 +1444,68 @@ await q.waitForFunction(() => window.alerts.length > 0, null, { timeout: 3000 })
 r = await snap();
 check('保存の失敗: インポートは何も置き換えない', r.alerts.length === 1 && JSON.stringify(r.data) === JSON.stringify(beforeImport.data) && r.tagColors === beforeImport.tagColors && r.groupColors === beforeImport.groupColors && r.order === beforeImport.order && (await titles(q)).join() === 'T0', r);
 await qctx.close();
+
+// 壊れたデータ: 4つのキーをすべて退避する。退避できなければ保存を止める
+const RAW_KEYS = [KEY, 'bookmarks_groups_order', 'bookmarks_tag_colors', 'bookmarks_group_colors'];
+const LOCKED = '保存データを読めず、控えも作れなかったため、保存を止めています。「エクスポート」で元のデータを取り出してください。';
+// 4つのキーに値を入れた別の保存領域を開く。開くときに出た alert は loadAlerts に残る
+async function openBroken(values) {
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const loadAlerts = [];
+  p.on('dialog', (d) => { loadAlerts.push(d.message()); d.dismiss(); });
+  await p.goto(URL_);
+  await p.evaluate((v) => Object.keys(v).forEach((k) => localStorage.setItem(k, v[k])), values);
+  const reload = async () => {
+    await p.reload();
+    await p.evaluate(() => { window.confirm = () => true; window.alerts = []; window.alert = (m) => window.alerts.push(m); });
+  };
+  await reload();
+  return { c, p, reload, loadAlerts };
+}
+const readKeys = (p, suffix) => p.evaluate(([keys, s]) => Object.fromEntries(keys.map((k) => [k, localStorage.getItem(k + s)])), [RAW_KEYS, suffix || '']);
+const listText = (p) => p.textContent('#bookmark-list');
+
+{
+  const values = { [KEY]: '[null]', bookmarks_groups_order: '["g"]', bookmarks_tag_colors: '{"t":50}', bookmarks_group_colors: '{"g":60}' };
+  const { c, p, reload } = await openBroken(values);
+  await reload();
+  await reload();
+  const copies = await readKeys(p, '_broken');
+  const text = await listText(p);
+  check('退避: 色と並びも退避され、開き直しても上書きされない', JSON.stringify(copies) === JSON.stringify(values) && text.includes('保存データを読めませんでした'), { copies, text });
+  await c.close();
+}
+
+const huge = JSON.stringify([bm(0, { memo: 'x'.repeat(3000000) }), null]);
+const hugeValues = { [KEY]: huge, bookmarks_groups_order: '["g"]', bookmarks_tag_colors: '{"t":50}', bookmarks_group_colors: '{"g":60}' };
+const same = (now) => Object.keys(hugeValues).every((k) => now[k] === hugeValues[k]);
+{
+  const { c, p, reload, loadAlerts } = await openBroken(hugeValues);
+  await reload(); // 1回目で色と並びの控えだけが残っても、退避できたことにはしない
+  const opened = { same: same(await readKeys(p)), alerts: loadAlerts.length, locked: (await listText(p)).includes(LOCKED) };
+  await add(p, 'NEW');
+  const alerts = await p.evaluate(() => window.alerts);
+  const kept = same(await readKeys(p));
+  check('退避できない: 保存を止め、原本が残る', opened.same && opened.alerts === 0 && opened.locked && kept && alerts.length === 1 && alerts[0] === LOCKED, { opened, kept, alerts });
+
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#export-btn')]);
+  const rescued = JSON.parse(readFileSync(await dl.path(), 'utf-8'));
+  const after = await listText(p);
+  await p.click('#add-form button[type=submit]', { timeout: 3000 }).catch(() => {}); // 保存に失敗した追加フォームが開いたままなので、もう一度押す
+  const titlesStored = await p.evaluate((k) => { try { return JSON.parse(localStorage.getItem(k)).map((b) => b.title); } catch (e) { return String(e); } }, KEY);
+  check('退避できない: エクスポートで原本を取り出すと、保存できるようになる', /^bookmarks-broken-\d{4}-\d{2}-\d{2}\.json$/.test(dl.suggestedFilename()) && same(rescued) && !after.includes(LOCKED) && JSON.stringify(titlesStored) === '["NEW"]', { name: dl.suggestedFilename(), same: same(rescued), titlesStored });
+  await c.close();
+}
+{
+  const { c, p } = await openBroken(hugeValues);
+  await Promise.all([p.waitForEvent('download'), p.click('#export-btn')]);
+  await p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: [bm(1)] })) });
+  await p.waitForFunction(() => document.querySelectorAll('.card--list').length === 1, null, { timeout: 3000 }).catch(() => {});
+  const stored = await p.evaluate((k) => localStorage.getItem(k), KEY);
+  check('退避できない: 取り出したあとなら、インポートで復旧できる', stored.length < 1000 && JSON.parse(stored).map((b) => b.title).join() === 'T1', stored.slice(0, 100));
+  await c.close();
+}
 
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
