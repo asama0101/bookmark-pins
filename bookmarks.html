@@ -2410,7 +2410,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   // 編集中の件が別のタブで無くなったとき、入力中の内容を追加フォームへ移す。追加フォームも入力中なら、上書きせずに知らせるだけにする
   function rescueDraft() {
     var d = state.editDraft;
-    var free = !newUrlInput.value.trim();
+    var free = !addTagPicker.tags.length && !newPasswordInput.value &&
+      ['new-url', 'new-title', 'new-tag-text', 'new-group-text', 'new-login-id', 'new-memo'].every(function (id) { return !document.getElementById(id).value.trim(); });
     state.editingId = null;
     if (free) {
       newUrlInput.value = d.url;

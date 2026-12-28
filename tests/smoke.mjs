@@ -2468,6 +2468,16 @@ async function openEditing(memo) {
   await c.close();
 }
 {
+  const { c, p, other, msgs, errs } = await openEditing('LONG');
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-memo', 'typing');
+  await delT0(other);
+  await p.waitForTimeout(300);
+  const url = await p.locator('#new-url').inputValue(), memo = await p.locator('#new-memo').inputValue();
+  check('編集中: 追加フォームの URL が空でも、ほかの欄が入力中なら上書きしない', url === '' && memo === 'typing' && msgs.length === 1 && msgs[0].includes('残せませんでした') && errs.length === 0, { url, memo, msgs, errs });
+  await c.close();
+}
+{
   const { c, p, msgs } = await openEditing('LONG');
   await p.reload();
   const changed = msgs.slice();
