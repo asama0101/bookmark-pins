@@ -2570,6 +2570,15 @@
     });
   }
 
+  // 触っていない件(チェックが base のまま)を、いまのデータに合わせる。合わせないと、別のタブが外した件に、適用で付け直してしまう
+  function syncBulk() {
+    var bulk = state.bulk, key = tagKey(bulk.name);
+    bookmarks.forEach(function (b) {
+      if (!bulk.sel[b.id] !== !bulk.base[b.id]) return;
+      bulk.sel[b.id] = bulk.base[b.id] = bulk.kind === 'group' ? inGroup(b, key) : hasTag(b.tags, bulk.name);
+    });
+  }
+
   // いまのチェックから作る計画(チェックした件=付ける、していない件=外す)
   function bulkPlan() {
     var on = [], off = [];
@@ -2594,6 +2603,7 @@
     Array.prototype.forEach.call(bulkList.querySelectorAll('.bulk-row'), function (row) {
       var id = row.getAttribute('data-id');
       var mark = row.querySelector('.bulk-mark');
+      row.querySelector('input').checked = !!state.bulk.sel[id];
       row.querySelector('.bulk-move').textContent = movingFrom[id] !== undefined ? '「' + movingFrom[id] + '」から移る' : '';
       if (adding[id]) { mark.className = 'bulk-mark add'; mark.textContent = '＋ 付く'; }
       else if (removing[id]) { mark.className = 'bulk-mark del'; mark.textContent = '− 外れる'; }
@@ -2619,6 +2629,7 @@
     tagManageList.hidden = open;
     if (!open) { bulkList.removeAttribute('data-for'); return; }
     tagManageEmpty.hidden = true;
+    syncBulk();
     document.getElementById('bulk-title').textContent = (state.bulk.kind === 'group' ? 'グループ' : 'タグ') + '「' + state.bulk.name + '」を付ける対象' + (state.bulk.isNew ? '(新規)' : '');
     // 開いた直後だけ、検索欄とリストを作る。再描画(件数の更新など)では、検索欄の入力・フォーカスを守る
     var stamp = state.bulk.kind + ':' + state.bulk.name;
@@ -2635,11 +2646,7 @@
     var item = (state.manageTab === 'group' ? getGroups() : getTags()).filter(function (t) { return t.key === key; })[0];
     if (!item) return;
     var isGroup = state.manageTab === 'group';
-    var sel = {};
-    bookmarks.forEach(function (b) { if (isGroup ? inGroup(b, key) : hasTag(b.tags, item.name)) sel[b.id] = true; });
-    var base = {};
-    Object.keys(sel).forEach(function (id) { base[id] = true; });
-    state.bulk = { kind: isGroup ? 'group' : 'tag', name: item.name, isNew: false, sel: sel, base: base, search: '' };
+    state.bulk = { kind: isGroup ? 'group' : 'tag', name: item.name, isNew: false, sel: {}, base: {}, search: '' }; // sel・base は、描画のときに syncBulk が埋める
     bulkResult.textContent = '';
     renderTagManageModal();
   }

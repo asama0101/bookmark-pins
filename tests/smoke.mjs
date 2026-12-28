@@ -2039,6 +2039,31 @@ await page.click('.card--list .card-title a');
   await c.close();
 }
 
+// 「付け外し」を開いている間に別のタブが変えた、触っていない件は、適用しても元に戻さない
+for (const [name, tab, key, before, change, want] of [
+  ['タグを外す', 'tag', 't', [{ tags: ['t'] }, { tags: ['t'] }, {}, {}], (d) => { d[0].tags = []; }, [[], ['t'], ['t'], []]],
+  ['タグを付ける', 'tag', 't', [{}, { tags: ['t'] }, {}, {}], (d) => { d[0].tags = ['t']; }, [['t'], ['t'], ['t'], []]],
+  ['タグを改名する', 'tag', 'old', [{ tags: ['old'] }, { tags: ['old'] }, {}, {}], (d) => { d[0].tags = ['new']; d[1].tags = ['new']; }, [['new'], ['new'], ['old'], []]],
+  ['別のグループへ移す', 'group', 'g', [{ groupName: 'g' }, { groupName: 'g' }, {}, { groupName: 'h' }], (d) => { d[0].groupName = 'h'; }, ['h', 'g', 'g', 'h']],
+]) {
+  const { c, p, other } = await openTwo(before.map((x, i) => bm(i, x)));
+  await openManage(p, tab);
+  await bulkOpen(p, key);
+  await toggleId(p, 'i2');
+  const data = await bulkStored(other);
+  change(data);
+  await other.evaluate(([k, d]) => localStorage.setItem(k, JSON.stringify(d)), [KEY, data]);
+  // 触っていない件のチェックが、別のタブの変更に合う
+  const field = tab === 'tag' ? (b) => b.tags.includes(key) : (b) => b.groupName === key;
+  const expected = data.filter((b) => b.id === 'i2' || field(b)).map((b) => b.id).join();
+  await p.waitForFunction((e) => [...document.querySelectorAll('#bulk-list input:checked')].map((x) => x.dataset.id).join() === e, expected, { timeout: 2000 }).catch(() => {});
+  const shown = (await checkedIds(p)).join();
+  await p.click('#bulk-apply');
+  const got = (await bulkStored(p)).map((b) => (tab === 'tag' ? b.tags : b.groupName));
+  check('付け外しの間に別タブが' + name + '変更は、適用しても戻らない', shown === expected && JSON.stringify(got) === JSON.stringify(want), { shown, expected, got });
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);
