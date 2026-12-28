@@ -1806,10 +1806,10 @@ for (const [url, title, want] of [
 
 // ===== 削除・インポート・パスワード・外部送信 =====
 const rawAll = (p) => p.evaluate((keys) => keys.map((k) => localStorage.getItem(k)), RAW_KEYS);
-// 確認が出たあと、反映が走るとすれば走り終わるまで待つ(反映は setTimeout(0) のあと)
+// 確認が出たあと、反映が走るとすれば走り終わるまで待つ(反映は setTimeout(50) のあと。それより十分長く待つ)
 const settle = async (p) => {
   await p.waitForFunction(() => window.asked.length > 0, null, { timeout: 3000 }).catch(() => {});
-  await p.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+  await p.evaluate(() => new Promise((r) => setTimeout(r, 300)));
 };
 const pickFile = (p, obj) => p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(obj)) });
 
@@ -1945,6 +1945,26 @@ await page.click('.card--list .card-title a');
   await submitEdit(p);
   const b = await storedOne(p, 'i0');
   check('別タブが変えたタグとグループは、メモだけの編集で戻らない', b.memo === 'm' && b.tags.join() === 'new' && b.groupName === 'new', b);
+  await c.close();
+}
+
+// 別タブが続けて保存すると、変更は 1 件ずつ届く。最初の 1 件だけを読んで上書きしない
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1)]);
+  const t = await raceOnConfirm(p, async () => { await add(other, 'B'); await add(other, 'C'); }, () => delT0(p));
+  check('確認の表示中: 別タブが 2 回追加しても、両方残る', JSON.stringify(t) === '["T1","B","C"]', t);
+  await c.close();
+}
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1, { tags: ['old'] })]);
+  await p.evaluate(() => localStorage.setItem('bookmarks_tag_colors', '{"old":10}'));
+  await p.reload();
+  await open(other);
+  // タグの改名は、本体と色の 2 回書く
+  await raceOnConfirm(p, () => manageTag(other, 'tag', 'rename'), () => delT0(p));
+  const tags = (await storedOne(p, 'i1')).tags;
+  const colors = await storedJson(p, 'bookmarks_tag_colors');
+  check('確認の表示中: 別タブが色つきタグを改名しても、新しい名前と色が残る', tags.join() === 'new' && JSON.stringify(colors) === '{"new":10}', { tags, colors });
   await c.close();
 }
 

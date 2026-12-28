@@ -3407,7 +3407,7 @@
   }
 
   // confirm が OK なら、別のタブの保存を読み直してから fn を呼ぶ。
-  // confirm の直後はまだ古い値しか読めないので、setTimeout を挟む。
+  // confirm の直後はまだ古い値しか読めない。別タブの変更は 1 件ずつ届くので、溜まった分がすべて届くまで少し(50ms)待つ。
   // storage イベントはまだ届いていないことがあるので、色と並びも読み直す(古いままだと、次の render() が上書きする)
   function afterConfirm(message, fn) {
     if (!confirm(message)) return;
@@ -3417,7 +3417,7 @@
       tagColors = loadColors(TAG_COLOR_KEY);
       groupColors = loadColors(GROUP_COLOR_KEY);
       fn();
-    }, 0);
+    }, 50);
   }
 
   /* ---------- 追加フォーム ---------- */
