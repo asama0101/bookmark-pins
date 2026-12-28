@@ -2661,6 +2661,62 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
+// 指摘4: 開いた記録がとても多い件を取り込んでも、一覧が出る
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const errs = [];
+  p.on('pageerror', (e) => errs.push(e.message));
+  await open(p, [bm(0)]);
+  const json = JSON.stringify([bm(0, { opens: Array(130000).fill(Date.now() - 1000) })]);
+  await p.setInputFiles('#import-file', { name: 'opens.json', mimeType: 'application/json', buffer: Buffer.from(json) });
+  await p.waitForTimeout(1000);
+  await p.reload();
+  await p.waitForTimeout(200);
+  const cards = await p.locator('.card--list').count();
+  const opens = await p.evaluate((k) => (JSON.parse(localStorage.getItem(k))[0].opens || []).length, KEY);
+  check('開いた記録が13万件でも一覧が出る', cards === 1 && opens === 130000 && errs.length === 0, { cards, opens, errs });
+  await c.close();
+}
+
+// 指摘9: 共有フォルダ・file: の件は、メモがあってもパスを出す
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const path = '\\\\srv\\share\\a.html';
+  await open(p, [bm(0, { title: 'Google', memo: '検索', url: path, scheme: 'unc', domain: null })]);
+  const sub = await p.textContent('.row-memo-preview');
+  check('共有フォルダの件は、パスとメモの両方を出す', sub === path + ' — 検索', sub);
+  await c.close();
+}
+
+// 指摘11: 幅が狭いときは、選んだ件の詳細を見える位置へ動かす。広いときは動かさない
+{
+  const at = {};
+  for (const width of [960, 1440]) {
+    const c = await browser.newContext({ viewport: { width, height: 900 } });
+    const p = await c.newPage();
+    await open(p, Array.from({ length: 40 }, (_, i) => bm(i)));
+    await p.locator('.card--list').first().click({ position: { x: 3, y: 60 } });
+    await p.waitForTimeout(100);
+    at[width] = await p.evaluate(() => ({ top: Math.round(document.getElementById('detail').getBoundingClientRect().top), scroll: Math.round(scrollY) }));
+    await c.close();
+  }
+  check('幅960pxでは詳細が画面の中に来て、1440pxではスクロールしない', at[960].top < 900 && at[1440].scroll === 0, at);
+}
+
+// 指摘17: アイコンは、画面の近くのぶんだけ取りに行く
+{
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  let reqs = 0;
+  await c.route('https://www.google.com/**', (r) => { reqs++; return r.abort(); });
+  const p = await c.newPage();
+  await open(p, Array.from({ length: 300 }, (_, i) => bm(i)));
+  await p.waitForTimeout(600);
+  check('ファビコン: 300件を一度に取りに行かない', reqs > 0 && reqs < 200, reqs);
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

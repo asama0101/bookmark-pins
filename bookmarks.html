@@ -1553,7 +1553,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     // 社内向けとみられるホスト名は、Google へ送らない(ファビコンの取得先に、ホスト名がそのまま渡るため)
     if (!canFetchFavicon(b.domain)) return document.getElementById('icon-globe').innerHTML;
     var faviconUrl = 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(b.domain || '') + '&sz=64';
-    return '<img src="' + escapeHtml(faviconUrl) + '" alt="" onerror="this.replaceWith(document.getElementById(\'icon-globe\').content.cloneNode(true).firstElementChild)">';
+    return '<img src="' + escapeHtml(faviconUrl) + '" alt="" loading="lazy" onerror="this.replaceWith(document.getElementById(\'icon-globe\').content.cloneNode(true).firstElementChild)">';
   }
 
   /* ---------- ユーティリティ ---------- */
@@ -2224,7 +2224,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     var sites = bookmarks
       .map(function (b) {
         var t = recentOpens(b, now);
-        return { b: b, count: t.length, last: Math.max.apply(null, t) };
+        return { b: b, count: t.length, last: t.reduce(function (a, x) { return Math.max(a, x); }, 0) };
       })
       .filter(function (x) { return x.count > 0; })
       .sort(function (x, y) { return y.count - x.count || y.last - x.last; })
@@ -2590,6 +2590,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         Array.prototype.forEach.call(container.querySelectorAll('.card[aria-current]'), function (c) { c.removeAttribute('aria-current'); });
         Array.prototype.forEach.call(container.querySelectorAll('.card[data-card-id="' + CSS.escape(b.id) + '"]'), function (c) { c.setAttribute('aria-current', 'true'); });
         renderDetail();
+        // 幅が狭いと、詳細は一覧の下に出るので、見える位置へ動かす
+        if (window.matchMedia('(max-width: 1000px)').matches) document.getElementById('detail').scrollIntoView({ block: 'nearest' });
       });
 
       if (reorderable) bindDragEvents(card, b, group);
@@ -3320,8 +3322,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   // カードの 2 行目。メモがあれば(検索語を強調した)メモ、無ければホスト名。file:・UNC はホスト名が無いので、パス(URL 欄の値)を出す。保存値は書き換えない
   function subLine(b, tokens) {
-    if (b.memo) return highlightText(b.memo, tokens);
-    if (b.scheme === 'file' || b.scheme === 'unc') return escapeHtml(b.url);
+    var memo = b.memo ? highlightText(b.memo, tokens) : '';
+    if (b.scheme === 'file' || b.scheme === 'unc') return escapeHtml(b.url) + (memo && ' — ' + memo); // 開く先が分かるよう、メモがあってもパスを出す
+    if (memo) return memo;
     return b.domain ? escapeHtml(b.domain) : '';
   }
 
