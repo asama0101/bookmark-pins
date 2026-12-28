@@ -1997,6 +1997,48 @@ await page.click('.card--list .card-title a');
   await c.close();
 }
 
+// 数字キー: 1〜9 で「よく開くサイト」の 1〜9 番目、0 で 10 番目を開く
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await c.route('https://*.example.com/**', (r) => r.fulfill({ body: 'ok' }));
+  const now = Date.now();
+  // i0 が 12 回、i1 が 11 回 … の順。11 件目(i10)は一覧に出ない
+  await open(p, Array.from({ length: 11 }, (_, i) => bm(i, { opens: Array.from({ length: 12 - i }, () => now - 1000) })));
+  const [popup] = await Promise.all([c.waitForEvent('page', { timeout: 3000 }).catch(() => null), p.keyboard.press('1')]);
+  const opens = (await storedJson(p, KEY))[0].opens.length;
+  check('数字キー 1 で、1 番目のサイトが新しいタブで開き、記録される', !!popup && popup.url() === 'https://e0.example.com/' && opens === 13, { url: popup && popup.url(), opens });
+  if (popup) await popup.close();
+
+  await p.evaluate(() => {
+    window.hits = [];
+    document.addEventListener('click', (e) => { const a = e.target.closest('.top-site'); if (a) { e.preventDefault(); window.hits.push(a.dataset.cardId); } });
+  });
+  const hits = async (fn) => { await p.evaluate(() => { window.hits = []; }); await fn(); return (await p.evaluate(() => window.hits)).join(); };
+  const all = await hits(async () => { for (const k of '1234567890') await p.keyboard.press(k); });
+  check('数字キー 1〜9 と 0 が、1〜10 番目に対応する', all === 'i0,i1,i2,i3,i4,i5,i6,i7,i8,i9', all);
+  const held = await hits(async () => { await p.keyboard.down('2'); await p.keyboard.down('2'); await p.keyboard.up('2'); });
+  check('数字キーを押し続けても、開くのは 1 回', held === 'i1', held);
+  const quiet = await hits(async () => {
+    await p.keyboard.press('Control+1');
+    await p.click('#search-input');
+    await p.keyboard.press('3');
+    await p.fill('#search-input', '');
+    await p.evaluate(() => document.activeElement.blur());
+    await openManage(p, 'tag');
+    await p.evaluate(() => document.activeElement.blur());
+    await p.keyboard.press('4');
+  });
+  check('入力中・管理の表示中・Ctrl と同時の数字キーでは開かない', quiet === '', quiet);
+
+  await open(p, [bm(0, { opens: [now - 1000] })]);
+  const before = c.pages().length;
+  await p.keyboard.press('2');
+  await p.waitForTimeout(300);
+  check('対応するサイトが無い数字キーでは、何も起きない', c.pages().length === before);
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

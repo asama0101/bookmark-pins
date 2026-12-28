@@ -1123,6 +1123,7 @@
   <h2>キーボードショートカット</h2>
   <dl class="help-grid">
     <dt><kbd>/</kbd></dt><dd>検索ボックスへフォーカス</dd>
+    <dt><kbd>1</kbd>〜<kbd>9</kbd>、<kbd>0</kbd></dt><dd>「よく開くサイト」の 1〜9 番目、10 番目を開く(入力欄にフォーカス中と、管理の表示中を除く)</dd>
     <dt><kbd>Esc</kbd></dt><dd>検索欄にフォーカス中は、入力中なら検索をクリア、入力が空でグループ・タグの絞り込み中なら絞り込みを解除。それ以外はヘルプ &rarr; グループ・タグのパネル &rarr; 管理 &rarr; フォームの順に閉じ、何も無ければフォーカスを外す</dd>
   </dl>
 </section>
@@ -3826,6 +3827,10 @@
     if (e.key === '/') {
       e.preventDefault(); // フォーカス移動後に '/' が入力されてしまうのを防ぐ
       searchInput.focus();
+    } else if (/^[0-9]$/.test(e.key) && !e.repeat) { // 押し続けても、何枚も開かない
+      // よく開くサイトの、表示中の順位で開く(0 は 10 番目)
+      var site = document.querySelectorAll('#top-sites .top-site')[(Number(e.key) + 9) % 10];
+      if (site) site.click();
     }
   });
 
