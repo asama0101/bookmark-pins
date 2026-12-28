@@ -2346,7 +2346,7 @@ for (const [zone, time, want] of [
   check('開くリンクは、すべて noopener が付く', rels.length === 3 && rels.every((r) => r === '_blank noopener noreferrer'), rels);
 
   const X = '"><img src=x onerror="window.xss=1">';
-  await open(p, [bm(0, { title: 'q' + X, tags: ['q' + X], groupName: 'q' + X, memo: 'q' + X, loginId: X, opens: [Date.now()] }), bm(1, { tags: ['q2'] })]);
+  await open(p, [bm(0, { title: 'q' + X, tags: ['q' + X], groupName: 'q' + X, memo: 'q' + X, loginId: X, opens: [Date.now()] }), bm(1, { tags: ['q2'], url: '\\\\srv\\share\\' + X, scheme: 'unc', domain: null })]);
   const ran = []; // 実行された画面の名前
   const at = async (screen) => {
     await p.waitForTimeout(100);
@@ -2355,6 +2355,8 @@ for (const [zone, time, want] of [
   await at('一覧');
   await p.locator('.card--list').first().click({ position: { x: 6, y: 6 } });
   await at('詳細');
+  await p.locator('.card--list').nth(1).click({ position: { x: 6, y: 6 } });
+  await at('詳細 UNC');
   await p.fill('#search-input', '#q');
   await p.waitForSelector('#tag-search-suggest li');
   await at('タグ候補');
@@ -2364,6 +2366,13 @@ for (const [zone, time, want] of [
   await p.locator('[data-action="edit"]').first().click();
   await p.waitForSelector('#edit-tag-chips .tag-chip');
   await at('編集');
+  await p.fill('#edit-tag-text', 'q' + X);
+  await p.fill('#search-input', 'q'); // 描き直して、未確定のタグをフォームに入れ直す
+  await at('編集 未確定のタグ');
+  await p.fill('#search-input', '');
+  await p.click('[data-action="cancel-edit"]');
+  await p.locator('[data-action="edit"]').nth(1).click();
+  await at('編集 UNC');
   await p.click('[data-action="cancel-edit"]');
   await p.click('#tag-manage-open-btn');
   for (const kind of ['group', 'tag']) {
@@ -2756,10 +2765,49 @@ async function openBoth(data, sel, theirs, mine) {
   await c.close();
 }
 
-// 指摘5: URL の題は URL と分ける(同じ URL の2行、URL で始まる題)
+// 衝突の確認は、URL・タイトル・グループ・ログインID でも出る。両方が同じ値なら聞かない
+for (const [sel, key, label, theirs, mine] of [
+  ['#edit-url', 'url', 'URL', 'https://theirs.example.com', 'https://mine.example.com'],
+  ['#edit-title', 'title', 'タイトル', 'theirs', 'mine'],
+  ['#edit-group-text', 'groupName', 'グループ', 'theirs', 'mine'],
+  ['#edit-login-id', 'loginId', 'ログインID', 'theirs', 'mine'],
+]) {
+  const got = {};
+  for (const [name, value] of [['違う値', mine], ['同じ値', theirs]]) {
+    const { c, p, save, stored, errs } = await openBoth([bm(0, { groupName: 'g', loginId: 'id' }), bm(1)], sel, theirs, value);
+    const msgs = [];
+    p.on('dialog', async (d) => { msgs.push(d.message()); await d.dismiss(); });
+    await save(p);
+    got[name] = { value: (await stored())[key], msgs, forms: await p.locator('.edit-form').count(), errs };
+    await c.close();
+  }
+  const a = got['違う値'], b = got['同じ値'];
+  check('衝突(' + label + '): 聞いて、キャンセルなら別タブの値と入力が残る。同じ値なら聞かない',
+    a.value === theirs && a.forms === 1 && sameJson(a.msgs, ['別のタブで、' + label + 'が変更されています。入力した内容で上書きしますか?キャンセルすると、保存せずに入力を残します。']) && !a.errs.length &&
+    b.value === theirs && b.forms === 0 && !b.msgs.length && !b.errs.length, got);
+}
+{
+  const { c, p, other, errs } = await openTwo([bm(0, { tags: ['a', 'b'] }), bm(1)]);
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.accept(); });
+  for (const q of [p, other]) await q.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.click('#edit-tag-chips [data-name="a"]');
+  await other.fill('#edit-tag-text', 'y');
+  await other.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(250);
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(250);
+  const tags = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data'))[0].tags);
+  check('衝突: タグは、外した分も当たり、別タブが足した分は残る', sameJson(tags, ['b', 'y']) && !msgs.length && !errs.length, { tags, msgs, errs });
+  await c.close();
+}
+
+// URL の題は URL と分ける(同じ URL の2行、URL で始まる題)
 for (const [name, text, url, title] of [
   ['貼り付け: 題が URL と同じでも分ける', 'https://a.example.com/x\nhttps://a.example.com/x', 'https://a.example.com/x', 'https://a.example.com/x'],
   ['貼り付け: URL で始まる題は分ける', 'https://a.example.com の話\nhttps://b.example.com', 'https://b.example.com', 'https://a.example.com の話'],
+  ['貼り付け: 違いが末尾の / だけでも分ける', 'https://a.example.com/docs\nhttps://a.example.com/docs/', 'https://a.example.com/docs/', 'https://a.example.com/docs'],
+  ['貼り付け: 違いが # 以降だけでも分ける', 'https://a.example.com/docs\nhttps://a.example.com/docs/#top', 'https://a.example.com/docs/#top', 'https://a.example.com/docs'],
 ]) {
   await freshAddForm(page);
   await paste(page, text);
@@ -2767,7 +2815,12 @@ for (const [name, text, url, title] of [
   check(name, got.url === url && got.title === title, got);
 }
 
-// 指摘6: 社内向けのホスト名は、末尾のドットや localhost・home.arpa でも Google に送らない
+for (const text of ['https://a.example.com/x\nhttps://a.example.com/y', '\\\\srv\\a#1\n\\\\srv\\a#2']) { // パスの # は、ただの文字
+  await freshAddForm(page);
+  check('貼り付け: 別々の URL の2行は分けない ' + JSON.stringify(text), (await paste(page, text)) === false, await fields(page));
+}
+
+// 社内向けのホスト名は、末尾のドットや localhost・home.arpa でも Google に送らない
 {
   const c = await browser.newContext();
   const p = await c.newPage();
@@ -2781,7 +2834,7 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
-// 指摘13: 開けない URL は保存しない。以前の版で保存した件は、URL を変えなければ編集できる
+// 開けない URL は保存しない。以前の版で保存した件は、URL を変えなければ編集できる
 {
   const c = await browser.newContext();
   const p = await c.newPage();
@@ -2814,7 +2867,59 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
-// 指摘4: 開いた記録がとても多い件を取り込んでも、一覧が出る
+// URL を断る文は、追加と編集で同じで、理由と合う
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0)]);
+  await p.evaluate(() => { window.alerts = []; window.alert = (m) => window.alerts.push(m); });
+  await add(p, 'x', 'https://a b');
+  await p.click('[data-action="edit"]');
+  await p.fill('#edit-url', 'https://a b');
+  await p.click('[data-edit-form] button[type=submit]');
+  const alerts = await p.evaluate(() => window.alerts);
+  const want = 'このURLは使えません。http:// / https:// / file:/// / UNC パス(\\\\server\\share)のいずれかで始まり、ホスト名が正しいか(空白がないか)を確かめてください。';
+  check('開けない URL を断る文は、追加と編集で同じ', sameJson(alerts, [want, want]), alerts);
+  await open(p, []);
+  await add(p, ' ', 'file:///');
+  await p.waitForTimeout(150);
+  const root = await p.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+  check('題なしの file:/// を追加しても、題は空にならない', root.length === 1 && !!root[0].title.trim(), root);
+  await c.close();
+}
+
+// 別のタブが URL を直しても、URL を触っていない編集は保存できる。題を消したときは、直した URL から題を付ける
+{
+  const { c, p, other, errs } = await openTwo([bm(0, { url: 'https://', domain: null }), bm(1)]);
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.accept(); });
+  for (const q of [p, other]) await q.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.fill('#edit-memo', 'mine');
+  await p.fill('#edit-title', ' ');
+  await other.fill('#edit-url', '\\\\srv\\share\\fixed.txt');
+  await other.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(250);
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(250);
+  const b = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data'))[0]);
+  check('編集: URL を触っていなければ、URL は検査せず、別のタブが直した値を残す', b.url === '\\\\srv\\share\\fixed.txt' && b.scheme === 'unc' && b.memo === 'mine' && b.title === 'fixed.txt' && !msgs.length && !errs.length, { b, msgs, errs });
+  await c.close();
+}
+
+// インポートは、以前の版で保存した http(s):// の件を落とさない(パスワードごと失われるため)
+{
+  const { c, p, errs } = await openTwo([bm(0)]);
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.accept(); });
+  const list = [bm(1, { url: 'https://', title: '', loginPassword: 'P1' }), bm(2, { url: 'HTTP://my router/', title: 'Router', loginPassword: 'P2' }), bm(3, { url: 'javascript:alert(1)' }), bm(4, { url: 'https:/x' })];
+  await p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: list })) });
+  await p.waitForTimeout(400);
+  const got = (await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')))).map((b) => [b.url, b.title, b.scheme, b.loginPassword]);
+  check('インポート: http(s):// の件は受け入れ、javascript: などは除く', sameJson(got, [['https://', 'https://', 'https', 'P1'], ['HTTP://my router/', 'Router', 'http', 'P2']]) && msgs.length === 1 && msgs[0].includes('2 件は除外') && !errs.length, { got, msgs, errs });
+  await c.close();
+}
+
+// 開いた記録がとても多い件を取り込んでも、一覧が出る
 {
   const c = await browser.newContext();
   const p = await c.newPage();
@@ -2832,7 +2937,7 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
-// 指摘9: 共有フォルダ・file: の件は、メモがあってもパスを出す
+// 共有フォルダ・file: の件は、メモがあってもパスを出す
 {
   const c = await browser.newContext();
   const p = await c.newPage();
@@ -2843,7 +2948,7 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
-// 指摘9: リスト表示は1行で切るので、共有パスが長くてもメモが欄の中に見える
+// リスト表示は1行で切るので、共有パスが長くてもメモが欄の中に見える
 {
   const c = await browser.newContext({ viewport: { width: 960, height: 900 } });
   const p = await c.newPage();
@@ -2862,7 +2967,7 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
-// 指摘11: 幅が狭いときは、選んだ件の詳細を見える位置へ動かす。広いときは動かさない
+// 幅が狭いときは、選んだ件の詳細を見える位置へ動かす。広いときは動かさない
 {
   const at = {};
   for (const width of [960, 1440]) {
@@ -2881,7 +2986,7 @@ for (const [name, text, url, title] of [
   check('幅960pxでは詳細の題がヘッダーの下の画面内に来て、1440pxではスクロールしない', at[960].title >= at[960].header && at[960].title < 900 && at[1440].scroll === 0, at);
 }
 
-// 指摘17: アイコンは、画面の近くのぶんだけ取りに行く
+// アイコンは、画面の近くのぶんだけ取りに行く
 {
   const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   let reqs = 0;
@@ -2893,7 +2998,7 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
-// 指摘7: リスト表示の検索は、件数が多くても1文字ごとに固まらない(「+N」の計算をまとめて行う)
+// リスト表示の検索は、件数が多くても1文字ごとに固まらない(「+N」の計算をまとめて行う)
 {
   const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const p = await c.newPage();
@@ -2913,7 +3018,7 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
-// 指摘10: 改名でも、区切り文字を含む名前は作れない(断っても、入力は残る。既存の名前の表記直しは通る)
+// 改名でも、区切り文字を含む名前は作れない(断っても、入力は残る。既存の名前の表記直しは通る)
 {
   const c = await browser.newContext();
   const p = await c.newPage();
@@ -2941,7 +3046,7 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
-// 指摘12: 絞り込み中に追加した件が、一覧に出る(検索語に合う件なら、検索は残る)
+// 絞り込み中に追加した件が、一覧に出る(検索語に合う件なら、検索は残る)
 {
   const c = await browser.newContext();
   const p = await c.newPage();
@@ -2962,7 +3067,36 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
-// 指摘18: チェックを押したあとも、/ で検索欄へ移る
+// 追加した件が見えないとき、合わない絞り込み・検索だけを外す
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  for (const [name, title, tag, group, want] of [
+    ['検索語だけが合わない', 'zebra', 'a', 'g', ['a', 'g', '']],
+    ['タグだけが合わない', 'apple2', 'b', 'g', [null, 'g', 'apple']],
+    ['グループだけが合わない', 'apple2', 'a', 'h', ['a', null, 'apple']],
+    ['すべて合う', 'apple2', 'a', 'g', ['a', 'g', 'apple']],
+  ]) {
+    await open(p, [bm(0, { title: 'apple', tags: ['a'], groupName: 'g' }), bm(1)]);
+    await pickTag(p, 'a');
+    await p.click('#group-filter-btn');
+    await p.click('#group-popover [data-filter-key="g"]');
+    await p.keyboard.press('Escape');
+    await p.fill('#search-input', 'apple');
+    await p.click('#toggle-add-btn');
+    await p.fill('#new-url', 'https://new.example.com');
+    await p.fill('#new-title', title);
+    await p.fill('#new-tag-text', tag);
+    await p.fill('#new-group-text', group);
+    await p.click('#add-form button[type=submit]');
+    const status = await p.$eval('#filter-status', (e) => e.hidden ? '' : e.textContent);
+    const got = { status, search: await p.inputValue('#search-input'), titles: await titles(p) };
+    check('追加: ' + name + 'とき、ほかの絞り込みと検索は残る', status.includes('タグ: a') === (want[0] !== null) && status.includes('グループ: g') === (want[1] !== null) && got.search === want[2] && got.titles.includes(title), got);
+  }
+  await c.close();
+}
+
+// チェックを押したあとも、/ で検索欄へ移る
 {
   const c = await browser.newContext();
   const p = await c.newPage();
@@ -2979,7 +3113,6 @@ for (const [name, text, url, title] of [
 {
   const c = await browser.newContext();
   const p = await c.newPage();
-  const dialogs = [];
   await open(p, [bm(0)]);
   await p.evaluate(() => { window.asked = 0; window.confirm = () => { window.asked++; return false; }; });
   await p.click('[data-action="edit"]');

@@ -1249,13 +1249,14 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   var GROUP_COLOR_KEY = 'bookmarks_group_colors';
   var RAW_KEYS = [STORAGE_KEY, GROUPS_ORDER_KEY, TAG_COLOR_KEY, GROUP_COLOR_KEY];
   var LOCKED_MESSAGE = '保存データを読めず、控えも作れなかったため、保存を止めています。「エクスポート」で元のデータを取り出してください。';
+  var BAD_URL_MESSAGE = 'このURLは使えません。http:// / https:// / file:/// / UNC パス(\\\\server\\share)のいずれかで始まり、ホスト名が正しいか(空白がないか)を確かめてください。';
   var SUGGEST_MAX = 10; // タグ入力で、入力が空のときに出す既存タグの候補の数
   var RECENT_MS = 28 * 24 * 60 * 60 * 1000; // 「よく開く」の集計期間(28日)
   var TOP_SITES_MAX = 10;
   var state = {
     search: '',
     editingId: null,
-    editDraft: null,        // 編集フォームの入力中の内容({ id, url, title, loginId, loginPassword, memo, tags })。再描画で消えないよう保つ。保存しない
+    editDraft: null,        // 編集フォームの入力中の内容({ id, url, title, loginId, loginPassword, memo, tags, groupName, tagText })。再描画で消えないよう保つ。保存しない
     editBase: null,         // 編集フォームに最初に入れた値(形は editDraft と同じ)。保存では、これと違う項目だけを書く。保存しない
     selectedId: null,      // 詳細パネルに出しているブックマークのID。無ければnull。保存しない
     filterTag: null,       // 絞り込み中のタグのキー(小文字)。'' は「タグなし」。無ければnull。保存しない
@@ -1510,7 +1511,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   function parseTitleAndUrl(text) {
     var lines = String(text).split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
     if (lines.length !== 2 || !classifyUrl(lines[1])) return null;
-    if (classifyUrl(lines[0]) && lines[0] !== lines[1] && !/\s/.test(lines[0])) return null; // 別々の URL が2行。URL で始まる題は通す
+    // 末尾の / と、http(s) の # 以降の違いは、同じページとみなす(UNC・file: の # は、パスの文字)
+    function page(u) { return urlKey(/^http/i.test(u) ? u.replace(/#.*/, '') : u); }
+    if (classifyUrl(lines[0]) && page(lines[0]) !== page(lines[1]) && !/\s/.test(lines[0])) return null; // 別々の URL が2行。URL で始まる題は通す
     return { title: lines[0], url: lines[1] };
   }
 
@@ -1614,11 +1617,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     btn.textContent = input.type === 'password' ? '表示' : '隠す';
   });
 
-  // インポートされた要素はスキーマ・スキームとも信頼できないため、通常の追加フォームと同じ検証を通してから採用する
+  // インポートされた要素はスキーマ・スキームとも信頼できないため、通常の追加フォームとほぼ同じ検証を通してから採用する
   function sanitizeBookmark(raw) {
     if (!raw || typeof raw !== 'object') return null;
     var url = typeof raw.url === 'string' ? raw.url.trim() : '';
-    var scheme = classifyUrl(url);
+    var web = /^(https?):\/\//i.exec(url);
+    var scheme = web ? web[1].toLowerCase() : classifyUrl(url); // http(s):// は、いまは断る URL でも受け入れる(以前の版で保存した件を、バックアップから戻せるように)
     if (!scheme) return null;
 
     var title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : deriveTentativeTitle(url, scheme) || url;
@@ -1894,15 +1898,20 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     return state.search.toLowerCase().split(/[\s　]+/).filter(Boolean);
   }
 
+  function matchesTag(b) {
+    return state.filterTag === null || (state.filterTag === '' ? b.tags.length === 0 : hasTag(b.tags, state.filterTag));
+  }
+  function matchesGroup(b) {
+    return state.filterGroup === null || inGroup(b, state.filterGroup);
+  }
+  function matchesSearch(b, tokens) {
+    var hay = (b.title + ' ' + (b.memo || '') + ' ' + b.tags.join(' ') + ' ' + b.groupName).toLowerCase();
+    return tokens.every(function (t) { return hay.indexOf(t) !== -1; });
+  }
   // タグの絞り込み(単一選択)と検索(すべての語を含む)の AND
   function getFiltered() {
     var tokens = getSearchTokens();
-    return bookmarks.filter(function (b) {
-      if (state.filterTag !== null && !(state.filterTag === '' ? b.tags.length === 0 : hasTag(b.tags, state.filterTag))) return false;
-      if (state.filterGroup !== null && !inGroup(b, state.filterGroup)) return false;
-      var hay = (b.title + ' ' + (b.memo || '') + ' ' + b.tags.join(' ') + ' ' + b.groupName).toLowerCase();
-      return tokens.every(function (t) { return hay.indexOf(t) !== -1; });
-    });
+    return bookmarks.filter(function (b) { return matchesTag(b) && matchesGroup(b) && matchesSearch(b, tokens); });
   }
 
   /* ---------- レンダリング ---------- */
@@ -2086,7 +2095,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   /* ---------- タグ入力(追加フォーム・編集フォーム共通) ---------- */
 
   // chipsEl に選択中のタグ、suggestEl に既存のタグの候補を出す。タグは Enter・半角カンマ・全角カンマ・読点で確定する。
-  // onManual は、ユーザーが手でタグを追加・外したときに呼ばれる。
+  // onManual は、ユーザーが手でタグを追加・外したときに呼ばれる(入力欄の文字を確定して、足さなかったときも呼ばれる)。
   function createTagPicker(chipsEl, suggestEl, textEl, onManual) {
     var picker = { tags: [], showAll: false };
     var draggedChipKey = null; // ドラッグ中のチップのタグのキー
@@ -3265,7 +3274,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     return '<button type="button" class="icon-btn" data-action="' + action + '" aria-label="' + label + '" title="' + label + '">' + icon + '</button>';
   }
 
-  // カードの 2 行目。メモがあれば(検索語を強調した)メモ、無ければホスト名。file:・UNC はホスト名が無いので、パス(URL 欄の値)を出す。保存値は書き換えない
+  // カードの 2 行目。メモがあれば(検索語を強調した)メモ、無ければホスト名。file:・UNC はホスト名が無いので、メモに続けてパス(URL 欄の値)を出す。保存値は書き換えない
   function subLine(b, tokens) {
     var memo = b.memo ? highlightText(b.memo, tokens) : '';
     if (b.scheme === 'file' || b.scheme === 'unc') return (memo && memo + ' — ') + escapeHtml(b.url); // メモがあってもパスを出す。リストは1行で切るので、メモを先にする
@@ -3473,10 +3482,13 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      // URL 欄を触っていないなら、検査しない(以前の版で保存した URL も、別のタブが直した URL も、そのまま通す)
       var url = form.url.value.trim();
-      var scheme = url === b.url ? b.scheme : classifyUrl(url); // URL を変えないなら、以前の版で保存した URL も、そのまま通す
+      var touched = url !== state.editBase.url;
+      if (!touched) url = b.url;
+      var scheme = touched ? classifyUrl(url) : b.scheme;
       if (!scheme) {
-        alert('URLは http:// / https:// / file:/// / UNC パス(\\\\server\\share)のいずれかで始まる必要があります。');
+        alert(BAD_URL_MESSAGE);
         return;
       }
       picker.commit(); // 入力欄に残っている未確定のタグも含める
@@ -3508,7 +3520,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
           return changed(k) && norm(k, cur[k]) !== norm(k, base[k]) && norm(k, cur[k]) !== norm(k, v[k]);
         });
         if (conflicts.length) {
-          afterConfirm('別のタブで、' + conflicts.map(function (k) { return CONFLICT_LABELS[k]; }).join('・') + 'が変更されています。入力した内容で上書きしますか?', function () {
+          afterConfirm('別のタブで、' + conflicts.map(function (k) { return CONFLICT_LABELS[k]; }).join('・') + 'が変更されています。入力した内容で上書きしますか?キャンセルすると、保存せずに入力を残します。', function () {
             conflicts.forEach(function (k) { base[k] = cur[k] || ''; }); // 確認の間に、さらに変わっていたら、もう一度聞く
             save();
           });
@@ -3655,7 +3667,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     var url = newUrlInput.value.trim();
     var scheme = classifyUrl(url);
     if (!scheme) {
-      alert('URLは http:// / https:// / file:/// / UNC パス(\\\\server\\share)のいずれかで始まる必要があります。');
+      alert(BAD_URL_MESSAGE);
       return;
     }
 
@@ -3670,9 +3682,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
     var before = rescued;
     withDuplicateCheck(url, undefined, function () {
-      var id = makeId();
-      bookmarks.push({
-        id: id,
+      var added = {
+        id: makeId(),
         url: url,
         title: title,
         tags: tags,
@@ -3683,14 +3694,15 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         scheme: scheme,
         domain: domain,
         order: bookmarks.length
-      });
+      };
+      bookmarks.push(added);
 
       if (!saveData(bookmarks)) return;
       if (rescued === before) clearAddForm(); // 確認の間に、編集の内容が移ってきていたら、消さずに残す
-      // 追加した件が見えないなら、絞り込み、次に検索の順で外す(追加できていないように見えるため)
-      function hidden() { return !getFiltered().some(function (b) { return b.id === id; }); }
-      if (hidden()) state.filterTag = state.filterGroup = null;
-      if (hidden()) {
+      // 追加した件に合わない絞り込み・検索だけを外す(見えないと、追加できていないように見えるため)
+      if (!matchesTag(added)) state.filterTag = null;
+      if (!matchesGroup(added)) state.filterGroup = null;
+      if (!matchesSearch(added, getSearchTokens())) {
         state.search = searchInput.value = '';
         updateSearchClearVisibility();
       }
