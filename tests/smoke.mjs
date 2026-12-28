@@ -1458,13 +1458,19 @@ async function openBroken(values) {
   await p.evaluate((v) => Object.keys(v).forEach((k) => localStorage.setItem(k, v[k])), values);
   const reload = async () => {
     await p.reload();
-    await p.evaluate(() => { window.confirm = () => true; window.alerts = []; window.alert = (m) => window.alerts.push(m); });
+    await p.evaluate(() => { window.asked = []; window.answer = true; window.confirm = (m) => { window.asked.push(m); return window.answer; }; window.alerts = []; window.alert = (m) => window.alerts.push(m); });
   };
   await reload();
   return { c, p, reload, loadAlerts };
 }
 const readKeys = (p, suffix) => p.evaluate(([keys, s]) => Object.fromEntries(keys.map((k) => [k, localStorage.getItem(k + s)])), [RAW_KEYS, suffix || '']);
 const listText = (p) => p.textContent('#bookmark-list');
+// エクスポートして、n 回目の取り出しの確認が出るまで待つ
+async function exportAndAsk(p, n) {
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#export-btn')]);
+  await p.waitForFunction((count) => window.asked.length >= count, n || 1, { timeout: 3000 }).catch(() => {});
+  return dl;
+}
 
 {
   const values = { [KEY]: '[null]', bookmarks_groups_order: '["g"]', bookmarks_tag_colors: '{"t":50}', bookmarks_group_colors: '{"g":60}' };
@@ -1489,7 +1495,7 @@ const same = (now) => Object.keys(hugeValues).every((k) => now[k] === hugeValues
   const kept = same(await readKeys(p));
   check('退避できない: 保存を止め、原本が残る', opened.same && opened.alerts === 0 && opened.locked && kept && alerts.length === 1 && alerts[0] === LOCKED, { opened, kept, alerts });
 
-  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#export-btn')]);
+  const dl = await exportAndAsk(p);
   const rescued = JSON.parse(readFileSync(await dl.path(), 'utf-8'));
   const after = await listText(p);
   await p.click('#add-form button[type=submit]', { timeout: 3000 }).catch(() => {}); // 保存に失敗した追加フォームが開いたままなので、もう一度押す
@@ -1499,11 +1505,32 @@ const same = (now) => Object.keys(hugeValues).every((k) => now[k] === hugeValues
 }
 {
   const { c, p } = await openBroken(hugeValues);
-  await Promise.all([p.waitForEvent('download'), p.click('#export-btn')]);
+  await exportAndAsk(p);
   await p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: [bm(1)] })) });
   await p.waitForFunction(() => document.querySelectorAll('.card--list').length === 1, null, { timeout: 3000 }).catch(() => {});
   const stored = await p.evaluate((k) => localStorage.getItem(k), KEY);
   check('退避できない: 取り出したあとなら、インポートで復旧できる', stored.length < 1000 && JSON.parse(stored).map((b) => b.title).join() === 'T1', stored.slice(0, 100));
+  await c.close();
+}
+
+{
+  const { c, p } = await openBroken(hugeValues);
+  await p.evaluate(() => { window.answer = false; });
+  await exportAndAsk(p);
+  await add(p, 'NEW');
+  const kept = same(await readKeys(p));
+  await exportAndAsk(p, 2);
+  const r = await p.evaluate(() => ({ asked: window.asked, alerts: window.alerts }));
+  const ask = '元のデータのファイルを保存できましたか? OK を押すと、ブックマークの保存を再開します。';
+  check('取り出しの確認でキャンセルなら、保存は止まったままで原本が残る', kept && r.asked.length === 2 && r.asked[0] === ask && r.alerts.length === 1 && r.alerts[0] === LOCKED && (await listText(p)).includes(LOCKED), { kept, r });
+  await c.close();
+}
+{
+  const { c, p } = await openBroken({ [KEY]: '[null]' });
+  await add(p, 'X');
+  await p.click('.card--list [data-action="delete"]');
+  const text = await listText(p);
+  check('退避したあとに保存できたら、全件を消しても「読めませんでした」は出ない', text.includes('ブックマークがありません') && !text.includes('読めませんでした'), text);
   await c.close();
 }
 

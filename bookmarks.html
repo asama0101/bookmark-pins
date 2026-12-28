@@ -1340,6 +1340,7 @@
     }
     try {
       localStorage.setItem(key, JSON.stringify(value));
+      if (key === STORAGE_KEY) loadError = null; // 保存し直せたので、「読めませんでした」は出さない
       return true;
     } catch (e) {
       if (!quiet) alert('保存できませんでした。ブラウザの保存領域がいっぱいの可能性があります。「エクスポート」で退避してください。');
@@ -3580,11 +3581,15 @@
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    if (locked) { // 取り出したので、保存を再開する
+    // ダウンロードはキャンセルや遮断があり得るので、取り出せたと確認できるまで保存を止めておく。
+    // 確認の表示がダウンロードの開始を妨げないよう、少し待ってから聞く
+    if (locked) setTimeout(function () {
+      if (loadError !== 'locked') return;
+      if (!confirm('元のデータのファイルを保存できましたか? OK を押すと、ブックマークの保存を再開します。')) return;
       rescuedRaw = content[STORAGE_KEY];
       loadError = null;
       render();
-    }
+    }, 1000);
   });
 
   var importInput = document.getElementById('import-file');
