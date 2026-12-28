@@ -2512,6 +2512,66 @@ async function openEditing(memo) {
   await c.close();
 }
 
+// ===== 2つのタブの編集: 別のタブの保存を、聞かずに上書きしない =====
+// p と other が同じ件の編集を開き、other が先にパスワードとタグを保存する。p の保存は、ok() の答えで確認に応じる
+async function openConflict() {
+  const t = await openTwo([bm(0, { tags: ['a'], loginPassword: 'old', memo: '\r\n\r\nm' }), bm(1, { tags: ['a'] })]);
+  const { p, other } = t;
+  const answer = { ok: false }, msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await (answer.ok ? d.accept() : d.dismiss()); });
+  const edit = (q) => q.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  const tag = async (q, v) => { await q.fill('#edit-tag-text', v); await q.press('#edit-tag-text', 'Enter'); };
+  await edit(p);
+  await edit(other);
+  await p.fill('#edit-login-password', 'fromA');
+  await p.fill('#edit-memo', 'mine'); // 保存値の改行は \r\n、フォームは \n。これだけの違いは、衝突にしない
+  await tag(p, 'x');
+  await other.fill('#edit-login-password', 'fromB');
+  await tag(other, 'y');
+  await other.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(200);
+  const submit = async () => { await p.click('[data-edit-form] button[type=submit]'); await p.waitForTimeout(250); };
+  const stored = () => p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data'))[0]);
+  return Object.assign(t, { answer, msgs, submit, stored });
+}
+{
+  const { c, p, msgs, submit, stored, errs } = await openConflict();
+  await submit();
+  const s = await stored();
+  const form = (await p.$('[data-edit-form]')) ? [await p.locator('#edit-login-password').inputValue(), await p.locator('#edit-memo').inputValue()] : null;
+  check('衝突: 上書きの確認をキャンセルすると、別タブの値が残り、入力もフォームに残る', s.loginPassword === 'fromB' && JSON.stringify(form) === '["fromA","mine"]' && msgs.length === 1 && errs.length === 0, { pw: s.loginPassword, form, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, answer, msgs, submit, stored, errs } = await openConflict();
+  answer.ok = true;
+  await submit();
+  const s = await stored();
+  const m = msgs[0] || '';
+  check('衝突: OK なら上書きし、タグは両方残る。確認の文は項目名だけ', s.loginPassword === 'fromA' && s.memo === 'mine' && JSON.stringify(s.tags) === '["a","y","x"]' && msgs.length === 1 && m.includes('パスワード') && !['メモ', 'fromA', 'fromB'].some((w) => m.includes(w)) && (await p.$('[data-edit-form]')) === null && errs.length === 0, { s, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other, errs } = await openTwo([bm(0, { tags: ['old'] })]);
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.accept(); });
+  await p.click('[data-action="edit"]');
+  await p.fill('#edit-tag-text', 'x');
+  await p.press('#edit-tag-text', 'Enter');
+  await other.click('#tag-manage-open-btn');
+  await other.click('[data-manage-tab="tag"]');
+  await other.click('[data-action="edit-tag"]');
+  await other.fill('.tag-rename-input', 'new');
+  await other.press('.tag-rename-input', 'Enter');
+  await other.click('[data-action="apply-rename"]');
+  await p.waitForTimeout(200);
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(250);
+  const tags = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data'))[0].tags);
+  check('衝突: 別タブで改名したタグは、古い名前に戻らない(確認も出ない)', JSON.stringify(tags) === '["new","x"]' && msgs.length === 0 && errs.length === 0, { tags, msgs, errs });
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

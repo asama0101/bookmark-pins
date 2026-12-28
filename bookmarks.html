@@ -3481,6 +3481,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     );
   }
 
+  var CONFLICT_LABELS = { url: 'URL', title: 'タイトル', groupName: 'グループ', loginId: 'ログインID', loginPassword: 'パスワード', memo: 'メモ' };
+
   function bindEditCardEvents(card, b) {
     var form = card.querySelector('[data-edit-form]');
     var cancelBtn = card.querySelector('[data-action="cancel-edit"]');
@@ -3536,13 +3538,32 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       function save() {
         var cur = bookmarks.find(function (x) { return x.id === id; }); // 保存の失敗や確認のあとは bookmarks が作り直されるので、取り直す
         if (!cur) { render(); return; } // 別のタブで削除された。知らせるのと、入力を移すのは render()(rescueDraft)
+        // 自分が変えた項目を、別のタブも変えていたら、上書きしてよいか聞く。改行はフォームで変わるので、比べない
+        function norm(x) { return (x || '').replace(/[\r\n]/g, ''); }
+        var conflicts = Object.keys(CONFLICT_LABELS).filter(function (k) {
+          return changed(k) && norm(cur[k]) !== norm(base[k]) && norm(cur[k]) !== norm(v[k]);
+        });
+        if (conflicts.length) {
+          afterConfirm('別のタブで、' + conflicts.map(function (k) { return CONFLICT_LABELS[k]; }).join('・') + 'が変更されています。入力した内容で上書きしますか?', function () {
+            conflicts.forEach(function (k) { base[k] = cur[k] || ''; }); // 確認の間に、さらに変わっていたら、もう一度聞く
+            save();
+          });
+          return;
+        }
         if (changed('url')) {
           cur.url = v.url;
           cur.scheme = scheme;
           cur.domain = deriveDomain(v.url, scheme);
         }
         if (changed('title')) cur.title = v.title;
-        if (changed('tags')) cur.tags = v.tags;
+        if (changed('tags')) {
+          // 別のタブがタグを変えていたら、足した分と外した分だけを当てる
+          if (JSON.stringify(cur.tags) === JSON.stringify(base.tags)) cur.tags = v.tags;
+          else {
+            cur.tags = cur.tags.filter(function (t) { return !hasTag(base.tags, t) || hasTag(v.tags, t); });
+            v.tags.forEach(function (t) { if (!hasTag(base.tags, t)) addTagTo(cur.tags, t); });
+          }
+        }
         if (changed('groupName')) cur.groupName = canonicalGroup(v.groupName);
         if (changed('loginId')) cur.loginId = v.loginId;
         if (changed('loginPassword')) cur.loginPassword = v.loginPassword;
