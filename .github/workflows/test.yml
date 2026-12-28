@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   smoke:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest # 表示幅のテストは、Windows の書体を前提にしている
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -19,5 +19,5 @@ jobs:
         with:
           node-version: 24
       - run: npm i --no-save playwright
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
       - run: node tests/smoke.mjs
