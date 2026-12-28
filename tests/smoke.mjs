@@ -1655,6 +1655,86 @@ const delT0 = (p) => p.click('.card--list[data-card-id="i0"] [data-action="delet
   await c.close();
 }
 
+// ===== 編集は、変えた項目だけ保存する =====
+const storedOne = (p, id) => p.evaluate((i) => JSON.parse(localStorage.getItem('bookmarks_data')).find((b) => b.id === i), id);
+const editRow = (p, id) => p.click('.card--list[data-card-id="' + id + '"] [data-action="edit"]');
+const submitEdit = (p) => p.click('[data-edit-form] button[type=submit]');
+const saveField = async (p, id, sel, value) => { await editRow(p, id); await p.fill(sel, value); await submitEdit(p); };
+const manageTag = async (p, tab, act) => {
+  await openManage(p, tab);
+  if (act === 'rename') await renameGroupTo(p, 'old', 'new');
+  else {
+    await p.click('#tag-manage-list [data-action="delete-tag"][data-tag="old"]');
+    await p.click('[data-action="confirm-delete-tag"]');
+  }
+  await p.click('#tag-manage-close-btn');
+};
+
+{
+  const { c, p, other } = await openTwo([bm(0)]);
+  await editRow(p, 'i0');
+  await p.fill('#edit-title', 'A');
+  await saveField(other, 'i0', '#edit-login-password', 'dummy');
+  await p.waitForTimeout(200);
+  await submitEdit(p);
+  const b = await storedOne(p, 'i0');
+  check('2つのタブの編集: 別の項目なら両方残る', b.title === 'A' && b.loginPassword === 'dummy', b);
+  await c.close();
+}
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1)]);
+  await editRow(p, 'i1');
+  await p.fill('#edit-url', 'https://e0.example.com');
+  await raceOnConfirm(p, () => saveField(other, 'i1', '#edit-login-password', 'dummy'), () => submitEdit(p));
+  const b = await storedOne(p, 'i1');
+  check('2つのタブの編集: 確認の表示中に別の項目が保存されても、両方残る', b.url === 'https://e0.example.com' && b.domain === 'e0.example.com' && b.loginPassword === 'dummy', b);
+  await c.close();
+}
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1)]);
+  await editRow(p, 'i1');
+  await p.fill('#edit-memo', 'm');
+  await saveField(other, 'i1', '#edit-url', 'https://e0.example.com');
+  await p.waitForTimeout(200);
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.accept(); });
+  await submitEdit(p);
+  await p.waitForTimeout(200);
+  const b = await storedOne(p, 'i1');
+  check('URL を変えていない編集は、別タブが変えた URL を戻さず、重複の確認も出さない', b.url === 'https://e0.example.com' && b.domain === 'e0.example.com' && b.memo === 'm' && msgs.length === 0, { b, msgs });
+  await c.close();
+}
+for (const [tab, act] of [['tag', 'rename'], ['tag', 'delete'], ['group', 'rename'], ['group', 'delete']]) {
+  await open(page, [bm(0, { tags: ['old'], groupName: 'old' })]);
+  await editRow(page, 'i0');
+  await page.fill('#edit-memo', 'm');
+  await manageTag(page, tab, act);
+  await submitEdit(page);
+  const b = await storedOne(page, 'i0');
+  const got = tab === 'tag' ? b.tags.join() : b.groupName;
+  check('編集中の改名・削除が、編集の保存で戻らない(' + tab + ' ' + act + ')', got === (act === 'rename' ? 'new' : '') && b.memo === 'm', b);
+}
+{
+  const { c, p, other } = await openTwo([bm(0, { tags: ['old'] })]);
+  await editRow(p, 'i0');
+  await p.fill('#edit-memo', 'm');
+  await saveField(other, 'i0', '#edit-login-id', 'bob');
+  await p.waitForTimeout(200);
+  await manageTag(p, 'tag', 'rename');
+  await submitEdit(p);
+  const b = await storedOne(p, 'i0');
+  check('編集中に別タブが変え、改名もする', b.loginId === 'bob' && b.tags.join() === 'new' && b.memo === 'm', b);
+  await c.close();
+}
+for (const [tab, act] of [['group', 'rename'], ['group', 'delete']]) {
+  await open(page, [bm(0, { groupName: 'old' })]);
+  await page.click('#toggle-add-btn');
+  await page.fill('#new-group-text', ' OLD ');
+  await manageTag(page, tab, act);
+  const v = await page.$eval('#new-group-text', (e) => e.value);
+  check('追加フォームのグループ欄も、改名・削除に追従する(' + act + ')', v === (act === 'rename' ? 'new' : ''), v);
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

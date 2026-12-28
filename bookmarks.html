@@ -1241,6 +1241,7 @@
     search: '',
     editingId: null,
     editDraft: null,        // 編集フォームの入力中の内容({ id, url, title, loginId, loginPassword, memo, tags })。再描画で消えないよう保つ。保存しない
+    editBase: null,         // 編集フォームに最初に入れた値(形は editDraft と同じ)。保存では、これと違う項目だけを書く。保存しない
     selectedId: null,      // 詳細パネルに出しているブックマークのID。無ければnull。保存しない
     filterTag: null,       // 絞り込み中のタグのキー(小文字)。無ければnull。保存しない
     filterUntagged: false,  // 「タグなし」で絞り込み中か。保存しない
@@ -1803,6 +1804,11 @@
     return plan;
   }
 
+  // 編集フォームの下書きと最初の値の、あるものすべてに fn を当てる(片方だけ変えると、触っていない項目が「変えた」ことになる)
+  function patchDraft(fn) {
+    [state.editDraft, state.editBase].forEach(function (d) { if (d) fn(d); });
+  }
+
   // 計画を適用する。保存して、再描画する。保存できなければ false
   function applyPlan(plan) {
     var byId = Object.create(null);
@@ -1820,8 +1826,8 @@
     });
     if (!saveData(bookmarks)) return false;
     // 編集フォームを開いている件に変更が入るときは、入力中の下書きも同じ変更にする(あとで保存しても、上書きされない)。入力中のほかの項目は残す
-    var draft = state.editDraft;
-    if (draft && byId[draft.id]) {
+    patchDraft(function (draft) {
+      if (!byId[draft.id]) return;
       // 保存済みのデータではなく、同じ変更だけを下書きに入れる(入力中の未保存のタグ・グループは消さない)
       if (plan.add.indexOf(draft.id) !== -1) {
         if (isGroup) draft.groupName = plan.name; else addTagTo(draft.tags, plan.name);
@@ -1831,7 +1837,7 @@
         else if (tagKey(draft.groupName) === tagKey(plan.name)) draft.groupName = '';
       }
       if ((plan.clear || []).indexOf(draft.id) !== -1) draft.groupName = '';
-    }
+    });
     render();
     return true;
   }
@@ -2922,11 +2928,12 @@
     var newKey = tagKey(newName);
     var merged = getTags().filter(function (t) { return t.key === newKey && t.key !== oldKey; })[0];
     var finalName = merged ? merged.name : newName;
-    bookmarks.forEach(function (b) {
+    function renamed(list) { // 統合で重なったタグは、1つにする
       var out = [];
-      b.tags.forEach(function (t) { addTagTo(out, tagKey(t) === oldKey ? finalName : t); });
-      b.tags = out;
-    });
+      list.forEach(function (t) { addTagTo(out, tagKey(t) === oldKey ? finalName : t); });
+      return out;
+    }
+    bookmarks.forEach(function (b) { b.tags = renamed(b.tags); });
     if (!saveData(bookmarks)) return;
     closeRename();
     if (state.filterTag === oldKey) state.filterTag = newKey; // 絞り込みは新しい名前へ引き継ぐ
@@ -2935,19 +2942,18 @@
       delete tagColors[oldKey];
       saveTagColors();
     }
-    var formTags = [];
-    addTagPicker.tags.forEach(function (t) { addTagTo(formTags, tagKey(t) === oldKey ? finalName : t); });
-    addTagPicker.tags = formTags;
+    patchDraft(function (d) { d.tags = renamed(d.tags); });
+    addTagPicker.tags = renamed(addTagPicker.tags);
     render();
   }
 
   function deleteTag(key) {
-    bookmarks.forEach(function (b) {
-      b.tags = b.tags.filter(function (t) { return tagKey(t) !== key; });
-    });
+    function removed(list) { return list.filter(function (t) { return tagKey(t) !== key; }); }
+    bookmarks.forEach(function (b) { b.tags = removed(b.tags); });
     if (!saveData(bookmarks)) return;
     state.confirmDeleteTag = null;
-    addTagPicker.tags = addTagPicker.tags.filter(function (t) { return tagKey(t) !== key; });
+    patchDraft(function (d) { d.tags = removed(d.tags); });
+    addTagPicker.tags = removed(addTagPicker.tags);
     render(); // 絞り込み中のタグが消えていれば、render() が絞り込みを外す
   }
 
@@ -2968,6 +2974,7 @@
     });
     if (!saveData(bookmarks)) return;
     closeRename();
+    followGroup(oldKey, finalName);
     if (state.filterGroup === oldKey) state.filterGroup = newKey; // 絞り込みは新しい名前へ引き継ぐ
     groupOrder = sanitizeTagOrder(groupOrder.map(function (k) { return k === oldKey ? newKey : k; })); // 並びは新しい名前へ引き継ぐ(統合で重なったら先の位置)
     saveGroupOrder();
@@ -2979,6 +2986,13 @@
     render();
   }
 
+  // 編集・追加フォームのグループ欄が、改名・削除した名前なら、合わせて変える(あとで保存しても、古い名前が戻らない)
+  function followGroup(key, name) {
+    function follow(o, prop) { if (tagKey(o[prop].trim()) === key) o[prop] = name; }
+    patchDraft(function (d) { follow(d, 'groupName'); });
+    follow(document.getElementById('new-group-text'), 'value');
+  }
+
   // key のグループを、全ブックマークから外す。ブックマークは残る
   function deleteGroup(key) {
     bookmarks.forEach(function (b) {
@@ -2986,6 +3000,7 @@
     });
     if (!saveData(bookmarks)) return;
     state.confirmDeleteTag = null;
+    followGroup(key, '');
     render(); // 絞り込み中のグループが消えていれば、render() が絞り込みを外す
   }
 
@@ -3301,12 +3316,13 @@
     var form = card.querySelector('[data-edit-form]');
     var cancelBtn = card.querySelector('[data-action="cancel-edit"]');
     // 入力のたびに下書きを保つ。再描画(タグの絞り込み・検索など)でフォームが作り直されても、入力中の内容が消えない
-    function saveDraft() {
-      state.editDraft = {
+    function readForm() {
+      return {
         id: b.id, url: form.url.value, title: form.title.value, loginId: form.loginId.value,
         loginPassword: form.loginPassword.value, memo: form.memo.value, tags: picker.tags.slice(), groupName: form.group.value
       };
     }
+    function saveDraft() { state.editDraft = readForm(); }
     var picker = createTagPicker(
       document.getElementById('edit-tag-chips'),
       document.getElementById('edit-tag-suggest'),
@@ -3315,6 +3331,7 @@
     );
     var hasDraft = state.editDraft && state.editDraft.id === b.id;
     picker.set(hasDraft ? state.editDraft.tags : b.tags);
+    if (!hasDraft) state.editBase = readForm(); // 下書きがある間は、最初の値を取り直さない
     form.addEventListener('input', saveDraft);
 
     cancelBtn.addEventListener('click', function () {
@@ -3333,6 +3350,10 @@
       picker.commit(); // 入力欄に残っている未確定のタグも含める
       // 確認を待つ間にフォームが描き直されることがあるので、値は先に読み取る
       var id = b.id;
+      var raw = readForm();
+      var base = state.editBase;
+      // 触っていない項目は書かない(別のタブの変更や改名を、古い値で戻さない)。整える前の値どうしで比べる
+      function changed(k) { return JSON.stringify(raw[k]) !== JSON.stringify(base[k]); }
       var v = {
         url: url,
         title: form.title.value.trim() || deriveTentativeTitle(url, scheme),
@@ -3350,21 +3371,23 @@
           render();
           return;
         }
-        cur.url = v.url;
-        cur.scheme = scheme;
-        cur.domain = deriveDomain(v.url, scheme);
-        cur.title = v.title;
-        cur.tags = v.tags;
-        cur.groupName = canonicalGroup(v.groupName);
-        cur.loginId = v.loginId;
-        cur.loginPassword = v.loginPassword;
-        cur.memo = v.memo;
+        if (changed('url')) {
+          cur.url = v.url;
+          cur.scheme = scheme;
+          cur.domain = deriveDomain(v.url, scheme);
+        }
+        if (changed('title')) cur.title = v.title;
+        if (changed('tags')) cur.tags = v.tags;
+        if (changed('groupName')) cur.groupName = canonicalGroup(v.groupName);
+        if (changed('loginId')) cur.loginId = v.loginId;
+        if (changed('loginPassword')) cur.loginPassword = v.loginPassword;
+        if (changed('memo')) cur.memo = v.memo;
 
         if (!saveData(bookmarks)) return;
         state.editingId = null;
         render();
       }
-      if (urlKey(url) === urlKey(b.url)) save(); else withDuplicateCheck(url, id, save);
+      if (!changed('url') || urlKey(url) === urlKey(b.url)) save(); else withDuplicateCheck(url, id, save);
     });
   }
 
