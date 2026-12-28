@@ -3330,31 +3330,61 @@
         alert('URLは http:// / https:// / file:/// / UNC パス(\\\\server\\share)のいずれかで始まる必要があります。');
         return;
       }
-      if (urlKey(url) !== urlKey(b.url) && !confirmDuplicate(url, b.id)) return;
       picker.commit(); // 入力欄に残っている未確定のタグも含める
-      var cur = bookmarks.find(function (x) { return x.id === b.id; }); // 保存に失敗すると bookmarks は作り直されるので、取り直す
-      cur.url = url;
-      cur.scheme = scheme;
-      cur.domain = deriveDomain(url, scheme);
-      cur.title = form.title.value.trim() || deriveTentativeTitle(url, scheme);
-      cur.tags = picker.tags.slice();
-      cur.groupName = canonicalGroup(form.group.value);
-      cur.loginId = form.loginId.value.trim() || null;
-      cur.loginPassword = form.loginPassword.value || null;
-      cur.memo = form.memo.value.trim() ? form.memo.value : null;
+      // 確認を待つ間にフォームが描き直されることがあるので、値は先に読み取る
+      var id = b.id;
+      var v = {
+        url: url,
+        title: form.title.value.trim() || deriveTentativeTitle(url, scheme),
+        tags: picker.tags.slice(),
+        groupName: form.group.value,
+        loginId: form.loginId.value.trim() || null,
+        loginPassword: form.loginPassword.value || null,
+        memo: form.memo.value.trim() ? form.memo.value : null
+      };
+      function save() {
+        var cur = bookmarks.find(function (x) { return x.id === id; }); // 保存の失敗や確認のあとは bookmarks が作り直されるので、取り直す
+        if (!cur) {
+          alert('このブックマークは、別のタブで削除されたため、保存できませんでした。');
+          state.editingId = null;
+          render();
+          return;
+        }
+        cur.url = v.url;
+        cur.scheme = scheme;
+        cur.domain = deriveDomain(v.url, scheme);
+        cur.title = v.title;
+        cur.tags = v.tags;
+        cur.groupName = canonicalGroup(v.groupName);
+        cur.loginId = v.loginId;
+        cur.loginPassword = v.loginPassword;
+        cur.memo = v.memo;
 
-      if (!saveData(bookmarks)) return;
-      state.editingId = null;
-      render();
+        if (!saveData(bookmarks)) return;
+        state.editingId = null;
+        render();
+      }
+      if (urlKey(url) === urlKey(b.url)) save(); else withDuplicateCheck(url, id, save);
     });
   }
 
   function handleDelete(id) {
-    if (!confirm('このブックマークを削除しますか?')) return;
-    bookmarks = bookmarks.filter(function (b) { return b.id !== id; });
-    bookmarks.forEach(function (x, i) { x.order = i; }); // 欠番を詰める(追加時の order = 件数 が、既存の order と重ならないように)
-    if (!saveData(bookmarks)) return;
-    render();
+    afterConfirm('このブックマークを削除しますか?', function () {
+      bookmarks = bookmarks.filter(function (b) { return b.id !== id; });
+      bookmarks.forEach(function (x, i) { x.order = i; }); // 欠番を詰める(追加時の order = 件数 が、既存の order と重ならないように)
+      if (!saveData(bookmarks)) return;
+      render();
+    });
+  }
+
+  // confirm が OK なら、別のタブの保存を読み直してから fn を呼ぶ。
+  // confirm の直後はまだ古い値しか読めないので、setTimeout を挟む
+  function afterConfirm(message, fn) {
+    if (!confirm(message)) return;
+    setTimeout(function () {
+      bookmarks = loadData();
+      fn();
+    }, 0);
   }
 
   /* ---------- 追加フォーム ---------- */
@@ -3362,10 +3392,11 @@
   // 末尾の / の有無だけが違う URL は、同じとみなす
   function urlKey(url) { return url.replace(/\/+$/, ''); }
 
-  // 同じ URL のブックマーク(selfId は除く)があれば、保存してよいか聞く。無ければ true
-  function confirmDuplicate(url, selfId) {
+  // 同じ URL のブックマーク(selfId は除く)があれば、保存してよいか聞いてから fn を呼ぶ。無ければすぐ呼ぶ
+  function withDuplicateCheck(url, selfId, fn) {
     var dup = bookmarks.find(function (x) { return x.id !== selfId && urlKey(x.url) === urlKey(url); });
-    return !dup || confirm('この URL は「' + dup.title + '」で登録済みです。それでも保存しますか?');
+    if (!dup) fn();
+    else afterConfirm('この URL は「' + dup.title + '」で登録済みです。それでも保存しますか?', fn);
   }
 
   var addPanel = document.getElementById('add-panel');
@@ -3418,34 +3449,37 @@
       return;
     }
 
-    if (!confirmDuplicate(url)) return;
     addTagPicker.commit(); // 入力欄に残っている未確定のタグも含める
     var title = newTitleInput.value.trim() || deriveTentativeTitle(url, scheme);
     var domain = deriveDomain(url, scheme);
+    var tags = addTagPicker.tags.slice();
+    var groupName = document.getElementById('new-group-text').value;
     var loginId = document.getElementById('new-login-id').value.trim() || null;
     var loginPassword = document.getElementById('new-login-password').value || null;
     var memo = document.getElementById('new-memo').value.trim() ? document.getElementById('new-memo').value : null;
 
-    bookmarks.push({
-      id: makeId(),
-      url: url,
-      title: title,
-      tags: addTagPicker.tags.slice(),
-      groupName: canonicalGroup(document.getElementById('new-group-text').value),
-      loginId: loginId,
-      loginPassword: loginPassword,
-      memo: memo,
-      scheme: scheme,
-      domain: domain,
-      order: bookmarks.length
-    });
+    withDuplicateCheck(url, undefined, function () {
+      bookmarks.push({
+        id: makeId(),
+        url: url,
+        title: title,
+        tags: tags,
+        groupName: canonicalGroup(groupName),
+        loginId: loginId,
+        loginPassword: loginPassword,
+        memo: memo,
+        scheme: scheme,
+        domain: domain,
+        order: bookmarks.length
+      });
 
-    if (!saveData(bookmarks)) return;
-    addForm.reset();
-    addTagPicker.set([]);
-    addTagPicker.showAll = false;
-    addPanel.hidden = true;
-    render();
+      if (!saveData(bookmarks)) return;
+      addForm.reset();
+      addTagPicker.set([]);
+      addTagPicker.showAll = false;
+      addPanel.hidden = true;
+      render();
+    });
   });
 
   /* ---------- 検索・ソート ---------- */
@@ -3626,21 +3660,26 @@
       unifyTagNames(sanitized);
       unifyGroupNames(sanitized);
       var skipped = list.length - sanitized.length;
-      var message = '現在のブックマーク(' + bookmarks.length + ' 件)を、インポートするデータ(' + sanitized.length + ' 件' +
-        (skipped ? '、URL不正のため ' + skipped + ' 件は除外' : '') + ')で置き換えます。よろしいですか?';
-      if (!confirm(message)) {
-        return;
+      // 確認の表示中に別のタブが保存していたら、新しい件数で聞き直す
+      function ask() {
+        var shown = localStorage.getItem(STORAGE_KEY);
+        var message = '現在のブックマーク(' + bookmarks.length + ' 件)を、インポートするデータ(' + sanitized.length + ' 件' +
+          (skipped ? '、URL不正のため ' + skipped + ' 件は除外' : '') + ')で置き換えます。よろしいですか?';
+        afterConfirm(message, function () {
+          if (localStorage.getItem(STORAGE_KEY) !== shown) { ask(); return; }
+          bookmarks = sanitized;
+          if (!saveData(bookmarks)) return;
+          groupOrder = importedGroupOrder;
+          tagColors = importedColors;
+          groupColors = importedGroupColors;
+          saveGroupOrder();
+          saveTagColors();
+          saveGroupColors();
+          state.editingId = null;
+          render();
+        });
       }
-      bookmarks = sanitized;
-      if (!saveData(bookmarks)) return;
-      groupOrder = importedGroupOrder;
-      tagColors = importedColors;
-      groupColors = importedGroupColors;
-      saveGroupOrder();
-      saveTagColors();
-      saveGroupColors();
-      state.editingId = null;
-      render();
+      ask();
     };
     reader.readAsText(file);
   });
