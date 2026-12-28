@@ -24,6 +24,8 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 -->
 <style>
+  [hidden] { display: none !important; }
+
   :root {
     /* 変数名は旧デザインのまま、値をくすみブルーに張り替えている(--amber がアクセント色、--amber-ink はアクセントの上の文字色) */
     --ivory: #eef1f4;
@@ -174,7 +176,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     max-height: 16em;
     overflow-y: auto;
   }
-  .tag-search-suggest[hidden] { display: none; }
   .tag-search-suggest li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 16px; color: var(--ink); cursor: pointer; }
   .tag-search-suggest li[aria-selected="true"] { background: rgba(68, 100, 143, 0.14); }
   .tag-search-suggest li span:last-child { font-size: 0.78rem; color: var(--ink-soft); }
@@ -229,14 +230,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   /* 選択モードの選択バー(件数表示の行の下。スクロールしても固定領域に残る) */
   .select-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; padding: 8px 14px; border-radius: 999px; background: var(--amber); color: var(--amber-ink); font-size: 0.85rem; }
-  .select-bar[hidden] { display: none; }
   .select-bar .btn-quiet { color: var(--amber-ink); background: rgba(255, 255, 255, 0.16); padding: 4px 12px; }
   .select-bar .btn-quiet:hover { background: rgba(255, 255, 255, 0.28); }
   .select-spacer { flex: 1 1 auto; }
   .select-result { font-size: 0.8rem; opacity: 0.9; }
   .select-result:empty { display: none; }
   .select-pop { margin: 0 0 8px; padding: 10px 14px; border-radius: 18px; background: var(--card); box-shadow: 0 8px 22px -14px rgba(40, 60, 90, 0.5); display: flex; flex-direction: column; gap: 8px; }
-  .select-pop[hidden], .select-pop [hidden] { display: none; }
   .select-pop-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .select-pop-row input { flex: 1 1 160px; min-width: 0; border: 1px solid rgba(40, 60, 90, 0.18); border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 0.9rem; background: var(--card); color: var(--ink); }
   .select-pop .btn-quiet { background: var(--ivory); color: var(--ink); padding: 4px 12px; }
@@ -287,7 +286,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     border-radius: 22px;
     box-shadow: 0 2px 4px rgba(40, 60, 90, 0.08), 0 30px 60px -20px rgba(40, 60, 90, 0.45);
   }
-  .filter-popover[hidden] { display: none; }
   .filter-row {
     all: unset;
     box-sizing: border-box;
@@ -319,7 +317,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     border-bottom: 1px solid var(--sage);
     padding: 22px 32px;
   }
-  .add-panel[hidden] { display: none; }
 
   .help-panel {
     background: var(--card);
@@ -329,7 +326,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     top: var(--header-h);
     z-index: 5;
   }
-  .help-panel[hidden] { display: none; }
 
   .help-panel h2 {
     font-family: var(--font-display);
@@ -465,7 +461,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     box-shadow: 0 1px 2px rgba(40, 60, 90, 0.05), 0 16px 32px -20px rgba(40, 60, 90, 0.28);
     overflow: hidden;
   }
-  .side-col section[hidden] { display: none; }
   .side-label {
     font-family: var(--font-display);
     font-size: 0.9rem;
@@ -490,7 +485,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     flex-direction: column;
     gap: 2px;
   }
-  .top-sites[hidden] { display: none; }
   .top-site {
     display: flex;
     align-items: center;
@@ -522,7 +516,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     padding: 20px;
     z-index: 20;
   }
-  .modal-overlay[hidden] { display: none; }
 
   .modal {
     background: var(--card);
@@ -598,7 +591,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   .tag-manage-row .btn-quiet, .tag-manage-row .btn-danger { padding: 3px 12px; font-size: 0.8rem; }
 
   /* 「付け外し」のチェックリスト(管理モーダルの本体を置き換える) */
-  #tag-manage-list[hidden], .bulk-picker[hidden] { display: none; }
   .bulk-picker { display: flex; flex-direction: column; gap: 10px; }
   .bulk-title { margin: 0; font-size: 1rem; }
   .bulk-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -616,7 +608,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   .bulk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .bulk-summary { flex: 1 1 auto; font-size: 0.85rem; color: var(--ink-soft); }
   .bulk-new { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .bulk-new[hidden] { display: none; }
   .bulk-new input { flex: 1 1 160px; min-width: 0; border: 1px solid rgba(40, 60, 90, 0.18); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 0.9rem; background: var(--card); color: var(--ink); }
   .bulk-error { margin: 0; font-size: 0.85rem; color: #a14a4a; }
   .bulk-error:empty { display: none; }
@@ -705,9 +696,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     box-shadow: 0 1px 2px rgba(40, 60, 90, 0.05), 0 16px 32px -20px rgba(40, 60, 90, 0.3);
     overflow: hidden;
   }
-
-  /* 編集フォームのカードの旧い飾り帯。新しいデザインでは使わない */
-  .card-stub { display: none; }
 
   /* ドラッグ中の位置表示: タイルは区画がグリッドなので、左右の縁の線で示す(左半分に落とすと前、右半分で後ろ) */
   .card.dragging { opacity: 0.45; }
@@ -798,7 +786,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     color: var(--ink-soft);
   }
   .icon-btn svg { display: block; }
-  .icon-btn.amber { color: var(--amber); }
   .icon-btn:hover { background: var(--hover); color: var(--amber); }
   .icon-btn:focus-visible { outline: 3px solid var(--amber); outline-offset: 1px; }
 
@@ -918,7 +905,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   }
   .list-toolbar .result-count { margin: 0; }
   .filter-status { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; }
-  .filter-status[hidden] { display: none; }
 
   /* 区画: 枠なし。見出しの下に、カードのグリッド(--h は、グループの色相 groupHue) */
   .tag-group {
@@ -984,7 +970,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     cursor: pointer;
   }
   .row-tag:hover { background: hsl(var(--c, 220) 30% 85%); }
-  .row-tag[hidden] { display: none; }
   /* 1つ目のタグだけで「+N」が次の段に落ちるときは、タグの名前を省略して1段に収める */
   .row-tags--squeeze { flex-wrap: nowrap; }
   .row-tags--squeeze .row-tag { min-width: 0; }
@@ -1273,8 +1258,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     editDraft: null,        // 編集フォームの入力中の内容({ id, url, title, loginId, loginPassword, memo, tags })。再描画で消えないよう保つ。保存しない
     editBase: null,         // 編集フォームに最初に入れた値(形は editDraft と同じ)。保存では、これと違う項目だけを書く。保存しない
     selectedId: null,      // 詳細パネルに出しているブックマークのID。無ければnull。保存しない
-    filterTag: null,       // 絞り込み中のタグのキー(小文字)。無ければnull。保存しない
-    filterUntagged: false,  // 「タグなし」で絞り込み中か。保存しない
+    filterTag: null,       // 絞り込み中のタグのキー(小文字)。'' は「タグなし」。無ければnull。保存しない
     filterGroup: null,      // 絞り込み中のグループのキー(小文字)。'' は「グループなし」。無ければnull。保存しない
     editingTag: null,       // タグ管理モーダルで改名中のタグのキー
     renameDraft: null,      // 改名の入力中(確認の段階を含む)の新しい名前
@@ -1914,8 +1898,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   function getFiltered() {
     var tokens = getSearchTokens();
     return bookmarks.filter(function (b) {
-      if (state.filterUntagged && b.tags.length !== 0) return false;
-      if (state.filterTag !== null && !hasTag(b.tags, state.filterTag)) return false;
+      if (state.filterTag !== null && !(state.filterTag === '' ? b.tags.length === 0 : hasTag(b.tags, state.filterTag))) return false;
       if (state.filterGroup !== null && !inGroup(b, state.filterGroup)) return false;
       var hay = (b.title + ' ' + (b.memo || '') + ' ' + b.tags.join(' ') + ' ' + b.groupName).toLowerCase();
       return tokens.every(function (t) { return hay.indexOf(t) !== -1; });
@@ -2061,8 +2044,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       if (!bookmarks.some(function (b) { return b.id === id; })) delete state.selectedIds[id];
     });
     // 絞り込み中のタグが無くなった(改名・削除・統合・編集で消えた)ら、絞り込みを外す
-    if (state.filterTag !== null && !getTags().some(function (t) { return t.key === state.filterTag; })) state.filterTag = null;
-    if (state.filterUntagged && countUntagged() === 0) state.filterUntagged = false;
+    if (state.filterTag === '' ? countUntagged() === 0 : state.filterTag !== null && !getTags().some(function (t) { return t.key === state.filterTag; })) state.filterTag = null;
     // 絞り込み中のグループが無くなった(改名・削除・統合・編集で消えた)ら、絞り込みを外す
     if (state.filterGroup === '' ? countUngrouped() === 0 : state.filterGroup !== null && !getGroups().some(function (g) { return g.key === state.filterGroup; })) state.filterGroup = null;
     // 編集中のブックマークが、絞り込み・検索で見えなくなった場合、編集を終える。保存していない変更があれば残し、また見えたときに続きから編集できる
@@ -2101,11 +2083,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   // chipsEl に選択中のタグ、suggestEl に既存のタグの候補を出す。タグは Enter・半角カンマ・全角カンマ・読点で確定する。
   // onManual は、ユーザーが手でタグを追加・外したときに呼ばれる。
-  // 入力する「名前の種類」(候補の一覧と、表記の合わせ方)。省略時はタグ
-  var TAG_SOURCE = { names: getTags, canonical: canonicalTag };
-
-  function createTagPicker(chipsEl, suggestEl, textEl, onManual, source) {
-    var src = source || TAG_SOURCE;
+  function createTagPicker(chipsEl, suggestEl, textEl, onManual) {
     var picker = { tags: [], showAll: false };
     var draggedChipKey = null; // ドラッグ中のチップのタグのキー
 
@@ -2128,7 +2106,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         bindDragReorder(chip, tagKey(chip.getAttribute('data-name')), {
           getDragged: function () { return draggedChipKey; },
           setDragged: function (v) { draggedChipKey = v; },
-          dropEffect: 'move',
           horizontal: true,
           onDrop: moveChip
         });
@@ -2139,7 +2116,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         });
       });
       var typed = textEl.value.trim().toLowerCase();
-      var list = src.names().filter(function (t) {
+      var list = getTags().filter(function (t) {
         return !hasTag(picker.tags, t.name) && (!typed || t.key.indexOf(typed) !== -1);
       });
       // 入力が空のときは、先頭の SUGGEST_MAX 件だけ出して、残りは「他 N 件を表示」で出す
@@ -2156,7 +2133,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     // 追加できたら true(空・重複は追加しない)
     function add(name) {
       var before = picker.tags.length;
-      addTagTo(picker.tags, src.canonical(name));
+      addTagTo(picker.tags, canonicalTag(name));
       return picker.tags.length !== before;
     }
 
@@ -2299,7 +2276,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   // 絞り込み(タグ・「タグなし」・グループ)を外す。検索語は残る。
   function clearFilter() {
     state.filterTag = null;
-    state.filterUntagged = false;
     state.filterGroup = null;
     render();
   }
@@ -2310,22 +2286,11 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   /* ---------- グループ・タグの絞り込みのパネル(kind は 'tag' か 'group') ---------- */
 
+  // 絞り込みの値(state[stateKey]): null は「すべて」、'' は「タグなし」「グループなし」、それ以外はキー
   var filterPanels = {
-    tag: { btn: document.getElementById('tag-filter-btn'), popover: document.getElementById('tag-popover'), label: 'タグ', noneName: 'タグなし' },
-    group: { btn: document.getElementById('group-filter-btn'), popover: document.getElementById('group-popover'), label: 'グループ', noneName: 'グループなし' }
+    tag: { btn: document.getElementById('tag-filter-btn'), popover: document.getElementById('tag-popover'), label: 'タグ', noneName: 'タグなし', stateKey: 'filterTag' },
+    group: { btn: document.getElementById('group-filter-btn'), popover: document.getElementById('group-popover'), label: 'グループ', noneName: 'グループなし', stateKey: 'filterGroup' }
   };
-
-  // 絞り込みの値: null は「すべて」、'' は「タグなし」「グループなし」、それ以外はキー
-  function filterValue(kind) {
-    if (kind === 'group') return state.filterGroup;
-    return state.filterUntagged ? '' : state.filterTag;
-  }
-
-  function setFilterValue(kind, value) {
-    if (kind === 'group') { state.filterGroup = value; return; }
-    state.filterTag = value === '' ? null : value;
-    state.filterUntagged = value === '';
-  }
 
   // hue が null なら色の点を出さない(「すべて」)。undefined なら CSS の既定の色相(「タグなし」「グループなし」)
   function filterRowHtml(attr, name, count, on, hue) {
@@ -2337,7 +2302,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   // 「すべて」と各タグ・グループ(件数付き)、1 行 1 つ。「タグなし」「グループなし」は、該当があるときだけ。件数は全ブックマークで数える
   function renderFilterPanel(kind) {
     var p = filterPanels[kind];
-    var cur = filterValue(kind);
+    var cur = state[p.stateKey];
     var items = kind === 'tag' ? getTags() : getGroups();
     var none = kind === 'tag' ? countUntagged() : countUngrouped();
     var html = filterRowHtml('data-filter-all="1"', 'すべて', bookmarks.length, cur === null, null);
@@ -2394,7 +2359,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       var row = e.target.closest('.filter-row');
       if (!row) return;
       var value = row.hasAttribute('data-filter-all') ? null : row.hasAttribute('data-filter-none') ? '' : row.getAttribute('data-filter-key');
-      setFilterValue(kind, value === filterValue(kind) ? null : value);
+      state[p.stateKey] = value === state[p.stateKey] ? null : value;
       closeFilterPanels();
       render();
       p.btn.focus();
@@ -2498,17 +2463,15 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     var reorderable = canReorder();
 
     // 絞り込み中は、件数表示の行に、どのグループ・タグで絞っているかと「解除 ×」を出す
-    var filtering = state.filterTag !== null || state.filterUntagged || state.filterGroup !== null;
+    var filtering = state.filterTag !== null || state.filterGroup !== null;
     var filterParts = [];
     if (state.filterGroup !== null) {
       var filterGroupInfo = getGroups().filter(function (g) { return g.key === state.filterGroup; })[0];
       filterParts.push('グループ: ' + (state.filterGroup === '' ? 'グループなし' : filterGroupInfo ? filterGroupInfo.name : state.filterGroup));
     }
-    if (state.filterUntagged) {
-      filterParts.push('タグ: タグなし');
-    } else if (state.filterTag !== null) {
+    if (state.filterTag !== null) {
       var filterTagInfo = getTags().filter(function (t) { return t.key === state.filterTag; })[0];
-      filterParts.push('タグ: ' + (filterTagInfo ? filterTagInfo.name : state.filterTag));
+      filterParts.push('タグ: ' + (state.filterTag === '' ? 'タグなし' : filterTagInfo ? filterTagInfo.name : state.filterTag));
     }
     var filterLabel = filterParts.join(' / ');
     document.getElementById('filter-status').hidden = !filtering;
@@ -2562,7 +2525,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       Array.prototype.forEach.call(card.querySelectorAll('[data-action="filter-tag"]'), function (chip) {
         chip.addEventListener('click', function () {
           state.filterTag = chip.getAttribute('data-tag');
-          state.filterUntagged = false;
           render();
         });
       });
@@ -2667,10 +2629,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   function closeTagManageModal() {
     tagManageOverlay.hidden = true;
-    state.editingTag = null; // 閉じたら行内の改名・削除の確認も一緒に閉じておく
-    state.confirmDeleteTag = null;
-    state.confirmRename = null;
-    state.renameDraft = null;
+    closeRename(); // 閉じたら行内の改名・削除の確認も一緒に閉じておく
     state.colorEditing = null;
     state.bulk = null;
     setBackgroundInert(false);
@@ -2694,12 +2653,11 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       ? 'グループがありません。ブックマークにグループを付けると、ここに表示されます。'
       : 'タグがありません。ブックマークにタグを付けると、ここに表示されます。';
     tagManageEmpty.hidden = items.length !== 0;
-    tagManageList.innerHTML = items.map(function (t, i) { return isGroup ? renderGroupManageRow(t, i, items.length) : renderTagManageRow(t); }).join('');
+    tagManageList.innerHTML = items.map(function (t, i) { return renderManageRow(t, i, items.length); }).join('');
     Array.prototype.forEach.call(tagManageList.querySelectorAll('.tag-manage-row[draggable]'), function (row) {
       bindDragReorder(row, row.getAttribute('data-tag'), {
         getDragged: function () { return draggedGroupKey; },
         setDragged: function (v) { draggedGroupKey = v; },
-        dropEffect: 'move',
         onDrop: moveGroup
       });
     });
@@ -2892,40 +2850,27 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         '<button type="button" class="btn-danger" data-action="delete-tag" data-tag="' + key + '" aria-label="' + name + 'を削除">削除</button>';
   }
 
-  function renderTagManageRow(t) {
+  // 一覧の行: 色・名前・件数・付け外し・改名・削除。グループには、グリップ(ドラッグで並べ替え)と▲▼も出す。
+  // 色を選んでいる間は、スライダーを動かせるよう draggable を外す
+  function renderManageRow(t, index, total) {
     var key = escapeHtml(t.key);
     var name = escapeHtml(t.name);
     if (state.confirmRename === t.key) return renderRenameConfirmRow(t);
     if (state.editingTag === t.key) return renderRenameFormRow(t.key, t.name);
+    var isGroup = state.manageTab === 'group';
     var picking = state.colorEditing === t.key;
-    return '<li class="tag-manage-row" data-tag="' + key + '">' +
-      '<button type="button" class="tag-color-btn" data-action="toggle-tag-color" data-tag="' + key + '" style="--h:' + tagHue(t.key) + '" aria-label="' + name + 'の色を選ぶ" aria-expanded="' + picking + '"></button>' +
+    return '<li class="tag-manage-row" data-tag="' + key + '"' + (isGroup && !picking ? ' draggable="true"' : '') + '>' +
+      '<button type="button" class="tag-color-btn" data-action="toggle-tag-color" data-tag="' + key + '" style="--h:' + (isGroup ? groupHue(t.key) : tagHue(t.key)) + '" aria-label="' + name + 'の色を選ぶ" aria-expanded="' + picking + '"></button>' +
+      (isGroup ? '<span class="row-grip" aria-hidden="true">⠿</span>' : '') +
       '<span class="tag-manage-name">' + name + '</span>' +
       '<span class="tag-manage-count">' + t.count + '</span>' +
       '<button type="button" class="btn-quiet" data-action="bulk-open" data-tag="' + key + '" aria-label="' + name + 'を付ける対象を選ぶ">付け外し</button>' +
+      (isGroup
+        ? '<button type="button" class="btn-quiet" data-action="move-tag-up" data-tag="' + key + '" aria-label="' + name + 'を上へ"' + (index === 0 ? ' disabled' : '') + '>▲</button>' +
+          '<button type="button" class="btn-quiet" data-action="move-tag-down" data-tag="' + key + '" aria-label="' + name + 'を下へ"' + (index === total - 1 ? ' disabled' : '') + '>▼</button>'
+        : '') +
       manageActionButtons(t) +
       (picking ? renderTagColorPicker(t) : '') +
-    '</li>';
-  }
-
-  // グループの行: 色・グリップ(ドラッグで並べ替え)・名前・件数・▲▼・改名・削除。
-  // 色を選んでいる間は、スライダーを動かせるよう draggable を外す
-  function renderGroupManageRow(g, index, total) {
-    var key = escapeHtml(g.key);
-    var name = escapeHtml(g.name);
-    if (state.confirmRename === g.key) return renderRenameConfirmRow(g);
-    if (state.editingTag === g.key) return renderRenameFormRow(g.key, g.name);
-    var picking = state.colorEditing === g.key;
-    return '<li class="tag-manage-row" data-tag="' + key + '"' + (picking ? '' : ' draggable="true"') + '>' +
-      '<button type="button" class="tag-color-btn" data-action="toggle-tag-color" data-tag="' + key + '" style="--h:' + groupHue(g.key) + '" aria-label="' + name + 'の色を選ぶ" aria-expanded="' + picking + '"></button>' +
-      '<span class="row-grip" aria-hidden="true">⠿</span>' +
-      '<span class="tag-manage-name">' + name + '</span>' +
-      '<span class="tag-manage-count">' + g.count + '</span>' +
-      '<button type="button" class="btn-quiet" data-action="bulk-open" data-tag="' + key + '" aria-label="' + name + 'を付ける対象を選ぶ">付け外し</button>' +
-      '<button type="button" class="btn-quiet" data-action="move-tag-up" data-tag="' + key + '" aria-label="' + name + 'を上へ"' + (index === 0 ? ' disabled' : '') + '>▲</button>' +
-      '<button type="button" class="btn-quiet" data-action="move-tag-down" data-tag="' + key + '" aria-label="' + name + 'を下へ"' + (index === total - 1 ? ' disabled' : '') + '>▼</button>' +
-      manageActionButtons(g) +
-      (picking ? renderTagColorPicker(g) : '') +
     '</li>';
   }
 
@@ -2973,10 +2918,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     state.bulk = null;
     bulkResult.textContent = '';
     bulkNewError.textContent = '';
-    state.editingTag = null;
-    state.confirmDeleteTag = null;
-    state.confirmRename = null;
-    state.renameDraft = null;
+    closeRename();
     state.colorEditing = null;
     renderTagManageModal();
   });
@@ -2988,20 +2930,13 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     var key = btn.getAttribute('data-tag');
     if (action === 'bulk-open') { openBulk(key); return; }
     if (action === 'edit-tag') {
+      closeRename();
       state.editingTag = key;
-      state.confirmDeleteTag = null;
-      state.confirmRename = null;
-      state.renameDraft = null;
     } else if (action === 'delete-tag') {
+      closeRename();
       state.confirmDeleteTag = key;
-      state.editingTag = null;
-      state.confirmRename = null;
-      state.renameDraft = null;
     } else if (action === 'cancel-tag-edit') {
-      state.editingTag = null;
-      state.confirmDeleteTag = null;
-      state.confirmRename = null;
-      state.renameDraft = null;
+      closeRename();
     } else if (action === 'cancel-rename') {
       state.confirmRename = null; // 入力に戻る(入力した名前は残す)
     } else if (action === 'apply-rename') {
@@ -3013,10 +2948,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       return;
     } else if (action === 'toggle-tag-color') {
       state.colorEditing = state.colorEditing === key ? null : key;
-      state.editingTag = null;
-      state.confirmDeleteTag = null;
-      state.confirmRename = null;
-      state.renameDraft = null;
+      closeRename();
     } else if (action === 'set-tag-color' || action === 'auto-tag-color') {
       var colors = manageColors();
       if (action === 'set-tag-color') colors[key] = Number(btn.getAttribute('data-hue')); else delete colors[key];
@@ -3070,7 +3002,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     var oldKey = form.getAttribute('data-tag');
     var newName = form.tagName.value.trim();
     if (!renameTarget(oldKey, newName)) {
-      if (state.manageTab === 'group') renameGroup(oldKey, newName); else renameTag(oldKey, newName); // 何も変えずに入力を閉じる
+      closeRename(); // 何も変えずに入力を閉じる
+      renderTagManageModal();
       return;
     }
     state.renameDraft = newName; // すぐには適用せず、影響を確認する段階へ
@@ -3084,8 +3017,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     return current && newName && newName !== current.name ? current : null;
   }
 
-  // 改名の入力と確認を閉じる。保存に失敗したときは呼ばない(入力した名前を残す)
+  // 改名の入力と確認・削除の確認を閉じる。保存に失敗したときは呼ばない(入力した名前を残す)
   function closeRename() {
+    state.confirmDeleteTag = null;
     state.editingTag = null;
     state.confirmRename = null;
     state.renameDraft = null;
@@ -3182,7 +3116,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   // ドラッグ&ドロップによる並べ替えの共通処理。
   // el: ドラッグ対象要素, key: elの識別子, opts:
   //   getDragged/setDragged: ドラッグ中の識別子を保持するアクセサ(呼び出し元のモジュール変数を橋渡しする)
-  //   dropEffect: dragover時にdataTransfer.dropEffectへ設定する値(省略可)
   //   onDrop(draggedKey, key, after): ドロップ確定時に呼ばれる並べ替え処理
   //   horizontal: true なら、前後を要素の左右の半分で判定する(省略時は上下。チップ・グリッドのカードなど、横に並ぶ要素用)
   function bindDragReorder(el, key, opts) {
@@ -3203,7 +3136,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         el.classList.remove('drop-before', 'drop-after'); // 自分自身の上では位置インジケータを出さない
         return;
       }
-      if (opts.dropEffect) e.dataTransfer.dropEffect = opts.dropEffect;
+      e.dataTransfer.dropEffect = 'move';
       var rect = el.getBoundingClientRect();
       var after = opts.horizontal ? (e.clientX - rect.left) > rect.width / 2 : (e.clientY - rect.top) > rect.height / 2;
       el.classList.toggle('drop-after', after);
@@ -3256,7 +3189,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     bindDragReorder(card, b.id, {
       getDragged: function () { return draggedGroup === group ? draggedCardId : null; },
       setDragged: function (v) { draggedCardId = v; draggedGroup = v ? group : null; },
-      dropEffect: 'move',
       get horizontal() { return layout === 'tile'; }, // タイルはグリッドなので、カードの左半分に落とすと前、右半分で後ろ。リストは1列なので、上半分で前、下半分で後ろ
       onDrop: function (draggedId, targetId, after) { moveBookmark(draggedId, targetId, after); }
     });
@@ -3470,7 +3402,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     };
     return (
       '<article class="card" data-card-id="' + escapeHtml(b.id) + '">' +
-        '<div class="card-stub"></div>' +
         '<div class="card-body">' +
           '<form class="edit-form" data-edit-form>' +
             '<div class="field"><label for="edit-url">URL</label><input id="edit-url" type="text" name="url" value="' + escapeHtml(d.url) + '" required></div>' +
@@ -3787,7 +3718,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   // key のタグで絞り込み、検索ボックスを空にする(「タグ」ボタンの文字は render() が替える)
   function chooseTag(key) {
     state.filterTag = key;
-    state.filterUntagged = false;
     state.search = '';
     searchInput.value = '';
     closeTagSuggest();
@@ -3989,10 +3919,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         return;
       }
       if (state.editingTag !== null || state.confirmDeleteTag !== null || state.colorEditing !== null) {
-        state.editingTag = null;
-        state.confirmDeleteTag = null;
+        closeRename();
         state.colorEditing = null;
-        state.renameDraft = null;
         renderTagManageModal();
         return;
       }
@@ -4026,7 +3954,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         return;
       }
       // 検索欄が空で、タグで絞り込み中のときは、絞り込みを外す(キーボードだけで解除できるように)
-      if (e.target === searchInput && (state.filterTag !== null || state.filterUntagged || state.filterGroup !== null) && tagManageOverlay.hidden && helpPanel.hidden && openFilterKind() === null) {
+      if (e.target === searchInput && (state.filterTag !== null || state.filterGroup !== null) && tagManageOverlay.hidden && helpPanel.hidden && openFilterKind() === null) {
         clearFilter();
         return;
       }
