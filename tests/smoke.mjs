@@ -1560,9 +1560,12 @@ async function openTwo(data) {
 const storedTitles = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).map((b) => b.title));
 // p のダイアログが出ている間に meanwhile を済ませ、OK を押す
 async function raceOnConfirm(p, meanwhile, act) {
-  const done = new Promise((r) => p.once('dialog', async (d) => { await meanwhile(); await d.accept(); r(); }));
+  const done = new Promise((r) => {
+    p.once('dialog', async (d) => { await meanwhile(); await d.accept(); r(true); });
+    setTimeout(() => r(false), 10000); // ダイアログが出なければ、待ち続けずに check を落とす
+  });
   await act();
-  await done;
+  if (!(await done)) return 'ダイアログが出ない';
   await p.waitForTimeout(200);
   return storedTitles(p);
 }
@@ -1625,6 +1628,30 @@ const delT0 = (p) => p.click('.card--list[data-card-id="i0"] [data-action="delet
   await p.waitForTimeout(500);
   const t = await storedTitles(p);
   check('確認の表示中: インポートは新しい件数で聞き直し、キャンセルなら何も変えない', msgs.length === 2 && msgs[1].includes('(2 件)') && JSON.stringify(t) === '["T0","B"]', { msgs, t });
+  await c.close();
+}
+
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1, { tags: ['old'], groupName: 'a' }), bm(2, { groupName: 'b' })]);
+  // このタブにも、変更前の色と並びを持たせる(無いと、古い値の書き戻しが起きない)
+  await p.evaluate(() => {
+    localStorage.setItem('bookmarks_tag_colors', '{"old":10}');
+    localStorage.setItem('bookmarks_group_colors', '{"a":20,"b":30}');
+    localStorage.setItem('bookmarks_groups_order', '["a","b"]');
+  });
+  await p.reload();
+  // 別のタブで、タグとグループの改名・色・並びの変更を保存した状態にする
+  const changed = { bookmarks_tag_colors: { new: 100 }, bookmarks_group_colors: { c: 200, b: 300 }, bookmarks_groups_order: ['b', 'c'] };
+  await raceOnConfirm(p, () => other.evaluate((x) => {
+    const data = JSON.parse(localStorage.getItem('bookmarks_data'));
+    data[1].tags = ['new'];
+    data[1].groupName = 'c';
+    localStorage.setItem('bookmarks_data', JSON.stringify(data));
+    for (const k in x) localStorage.setItem(k, JSON.stringify(x[k]));
+  }, changed), () => delT0(p));
+  const now = await p.evaluate((keys) => Object.fromEntries(keys.map((k) => [k, JSON.parse(localStorage.getItem(k))])), Object.keys(changed));
+  const data = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).map((b) => [b.title, b.tags.join(), b.groupName]));
+  check('確認の表示中: 別タブが変えた名前・色・並びが残る', JSON.stringify(now) === JSON.stringify(changed) && JSON.stringify(data) === '[["T1","new","c"],["T2","","b"]]', { now, data });
   await c.close();
 }
 
