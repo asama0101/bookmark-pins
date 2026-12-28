@@ -985,6 +985,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   }
   .row-tag:hover { background: hsl(var(--c, 220) 30% 85%); }
   .row-tag[hidden] { display: none; }
+  /* 1つ目のタグだけで「+N」が次の段に落ちるときは、タグの名前を省略して1段に収める */
+  .row-tags--squeeze { flex-wrap: nowrap; }
+  .row-tags--squeeze .row-tag { min-width: 0; }
+  .row-tags--squeeze .row-tag-more { flex: none; }
   .row-tag-more { background: var(--ivory); color: var(--ink-soft); cursor: default; }
 
   /* ---------- 詳細パネル(選択した1件) ---------- */
@@ -1576,20 +1580,19 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   // クリップボードAPIが使えない環境向けに、非表示textarea+execCommandへフォールバックする
   function copyToClipboard(text, btn) {
     var isIconOnly = btn.classList.contains('icon-btn');
+    function setLabel(v) {
+      if (!isIconOnly) btn.textContent = v;
+      else if (v !== null) btn.setAttribute('title', v);
+      else btn.removeAttribute('title');
+    }
     function showSuccess() {
-      if (isIconOnly) {
-        // titleのhoverツールチップだけではクリック直後に見えないため、ボタン付近に浮き出るチップで視覚フィードバックを与える
-        showCopyToast(btn);
-        var originalTitle = btn.getAttribute('title');
-        btn.setAttribute('title', 'コピーしました');
-        setTimeout(function () {
-          if (originalTitle !== null) btn.setAttribute('title', originalTitle); else btn.removeAttribute('title');
-        }, 1500);
-      } else {
-        var original = btn.textContent;
-        btn.textContent = 'コピーしました';
-        setTimeout(function () { btn.textContent = original; }, 1500);
-      }
+      // titleのhoverツールチップだけではクリック直後に見えないため、ボタン付近に浮き出るチップで視覚フィードバックを与える
+      if (isIconOnly) showCopyToast(btn);
+      // 続けて押されたら、控えてある元の表示はそのままにして、戻すまでの時間だけ測り直す
+      if (btn.copyTimer) clearTimeout(btn.copyTimer);
+      else btn.copyOriginal = isIconOnly ? btn.getAttribute('title') : btn.textContent;
+      setLabel('コピーしました');
+      btn.copyTimer = setTimeout(function () { btn.copyTimer = null; setLabel(btn.copyOriginal); }, 1500);
     }
     function fallback() {
       var ta = document.createElement('textarea');
@@ -3296,6 +3299,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     Array.prototype.forEach.call(root.querySelectorAll('.row-tags'), function (box) {
       var oldMore = box.querySelector('.row-tag-more');
       if (oldMore) box.removeChild(oldMore);
+      box.classList.remove('row-tags--squeeze');
       var tags = Array.prototype.slice.call(box.querySelectorAll('.row-tag'));
       tags.forEach(function (t) { t.hidden = false; });
       var more = null;
@@ -3318,6 +3322,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         more.textContent = '+' + hidden;
       }
       if (!hidden) { box.removeChild(more); return; }
+      if (rowCount() > maxTagRows()) box.classList.add('row-tags--squeeze');
       more.title = tags.slice(tags.length - hidden).map(function (t) { return t.textContent; }).join(' / ');
     });
   }
@@ -3563,6 +3568,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   }
 
   var addPanel = document.getElementById('add-panel');
+  var newPasswordInput = document.getElementById('new-login-password');
   // 見ているページのタイトルと URL を「タイトル+改行+URL」でクリップボードへ入れるブックマークレットのコード(javascript: を除く)
   var TITLE_COPY_BOOKMARKLET = "(function(){var t=document.title.replace(/\\s+/g,' ').trim()+'\\n'+location.href;function f(){var a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;opacity:0';document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).catch(f);}else{f();}})();";
   var bookmarkletLink = document.getElementById('bookmarklet-link');
@@ -3584,6 +3590,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   document.getElementById('toggle-add-btn').addEventListener('click', function () {
     addPanel.hidden = !addPanel.hidden;
+    newPasswordInput.type = 'password'; // 前に「表示」にしていても、開くたびに隠した状態から始める
+    document.querySelector('[data-target="new-login-password"]').textContent = '表示';
     if (!addPanel.hidden) newUrlInput.focus();
   });
 

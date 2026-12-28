@@ -2272,6 +2272,57 @@ for (const [zone, time, want] of [
   await c.close();
 }
 
+// パスワードの表示・コピーの表示・長い名前のタグ
+{
+  const c = await browser.newContext();
+  await c.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const p = await c.newPage();
+  await open(p, [bm(0, { loginId: 'u', loginPassword: 'p', tags: Array.from({ length: 12 }, (_, i) => 'とても長い名前を付けたタグのれい' + i) })]);
+  const pw = () => p.evaluate(() => [document.getElementById('new-login-password').type, document.querySelector('[data-target="new-login-password"]').textContent].join());
+  const show = '[data-target="new-login-password"]';
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-url', 'https://new.example.com');
+  await p.fill('#new-login-password', 'secret');
+  await p.click(show);
+  check('パスワード: 「表示」で見える', (await pw()) === 'text,隠す', await pw());
+  await p.click('#add-form button[type=submit], button[form=add-form][type=submit]');
+  await waitCards(p, 2);
+  await p.click('#toggle-add-btn');
+  check('パスワード: 追加のあと、次の追加では隠れている', (await pw()) === 'password,表示', await pw());
+  await p.click(show);
+  await p.keyboard.press('Escape');
+  await p.click('#toggle-add-btn');
+  check('パスワード: 閉じて開き直しても隠れている', (await pw()) === 'password,表示', await pw());
+  await p.click('#toggle-add-btn');
+
+  await p.evaluate(() => document.querySelector('.card--list[data-card-id="i0"]').click());
+  const label = () => p.textContent('#detail [data-action="copy-login-id"]');
+  const title = () => p.getAttribute('.card[data-card-id="i0"] [data-action="copy-login-id"]', 'title');
+  const before = [await label(), await title()];
+  for (const sel of ['#detail [data-action="copy-login-id"]', '.card[data-card-id="i0"] [data-action="copy-login-id"]']) {
+    await p.click(sel);
+    await p.waitForTimeout(300);
+    await p.click(sel);
+  }
+  await p.waitForTimeout(100);
+  check('コピー: 押した直後は「コピーしました」', (await label()) === 'コピーしました' && (await title()) === 'コピーしました', [await label(), await title()]);
+  await p.waitForTimeout(1900);
+  const after = [await label(), await title()];
+  check('コピー: 続けて2回押しても、元の表示に戻る', after.join() === before.join(), { before, after });
+
+  await p.click('#layout-list-btn');
+  for (const width of [1280, 1001]) {
+    await p.setViewportSize({ width, height: 900 });
+    await p.reload(); // 幅に合わせて数え直す
+    const r = await p.$eval('.card[data-card-id="i0"] .row-tags', (box) => {
+      const vis = [...box.querySelectorAll('.row-tag, .row-tag-more')].filter((e) => !e.hidden);
+      return { rows: new Set(vis.map((e) => e.offsetTop)).size, text: vis[vis.length - 1].textContent, over: vis[vis.length - 1].getBoundingClientRect().right - box.getBoundingClientRect().right, first: vis[0].getBoundingClientRect().width };
+    });
+    check('長い名前のタグでも、リストのタグは1段(幅 ' + width + 'px)', r.rows === 1 && r.text === '+11' && r.over <= 1 && r.first > 40, r);
+  }
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);
