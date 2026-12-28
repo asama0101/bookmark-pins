@@ -3006,6 +3006,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       renderTagManageModal();
       return;
     }
+    if (state.manageTab === 'tag' && !getTags().some(function (t) { return t.key === tagKey(newName); })) {
+      var error = validateNewTagName(newName);
+      if (error) { alert(error); return; }
+    }
     state.renameDraft = newName; // すぐには適用せず、影響を確認する段階へ
     state.confirmRename = oldKey;
     renderTagManageModal();
@@ -3634,8 +3638,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     var memo = document.getElementById('new-memo').value.trim() ? document.getElementById('new-memo').value : null;
 
     withDuplicateCheck(url, undefined, function () {
+      var id = makeId();
       bookmarks.push({
-        id: makeId(),
+        id: id,
         url: url,
         title: title,
         tags: tags,
@@ -3654,6 +3659,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       addTagPicker.set([]);
       addTagPicker.showAll = false;
       addPanel.hidden = true;
+      // 絞り込み・検索で、追加した件が見えないなら、外す(追加できていないように見えるため)
+      if (!getFiltered().some(function (b) { return b.id === id; })) {
+        state.filterTag = state.filterGroup = null;
+        state.search = searchInput.value = '';
+        updateSearchClearVisibility();
+      }
       render();
       document.getElementById('toggle-add-btn').focus(); // 開いた場所へフォーカスを戻す
     });
@@ -3871,7 +3882,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   function isTextInputElement(el) {
     if (!el) return false;
     var tag = el.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    return tag === 'TEXTAREA' || (tag === 'INPUT' && el.type !== 'checkbox');
   }
 
   var helpPanel = document.getElementById('help-panel');

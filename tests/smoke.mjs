@@ -2760,6 +2760,61 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
+// 指摘10: 改名でも、区切り文字を含む名前は作れない(断っても、入力は残る。既存の名前の表記直しは通る)
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0, { tags: ['a', 'p,q'] })]);
+  await p.evaluate(() => { window.alerts = 0; window.alert = () => { window.alerts++; }; });
+  await p.click('#tag-manage-open-btn');
+  await p.click('[data-manage-tab="tag"]');
+  const tags = () => p.evaluate((k) => JSON.parse(localStorage.getItem(k))[0].tags, KEY);
+  const rename = async (key, name) => {
+    await p.click('[data-action="edit-tag"][data-tag="' + key + '"]');
+    await p.fill('.tag-rename-input', name);
+    await p.press('.tag-rename-input', 'Enter');
+    const apply = p.locator('[data-action="apply-rename"]');
+    if (await apply.count()) await apply.click();
+  };
+  await rename('a', 'x,y');
+  const kept = await p.locator('.tag-rename-input').evaluateAll((els) => els.map((e) => e.value));
+  const refused = { tags: await tags(), alerts: await p.evaluate(() => window.alerts), kept };
+  check('改名: 区切り文字を含む名前は断り、入力を残す', JSON.stringify(refused) === JSON.stringify({ tags: ['a', 'p,q'], alerts: 1, kept: ['x,y'] }), refused);
+  if (kept.length) await p.click('[data-action="cancel-tag-edit"]');
+  await rename('p,q', 'P,Q');
+  check('改名: 区切り文字を含む既存の名前の、表記直しは通る', (await tags()).includes('P,Q'), await tags());
+  await c.close();
+}
+
+// 指摘12: 絞り込み中に追加した件が、一覧に出る(検索語に合う件なら、検索は残る)
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0, { tags: ['a'] })]);
+  await pickTag(p, 'a');
+  await add(p, 'new');
+  const shown = await titles(p);
+  check('追加: 絞り込み中でも、追加した件が出る', shown.includes('new'), shown);
+  await p.fill('#search-input', 'new');
+  await add(p, 'new2');
+  const after = { search: await p.inputValue('#search-input'), titles: await titles(p) };
+  check('追加: 検索語に合う件なら、検索が残る', after.search === 'new' && after.titles.includes('new2'), after);
+  await c.close();
+}
+
+// 指摘18: チェックを押したあとも、/ で検索欄へ移る
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0)]);
+  await p.click('#select-toggle-btn');
+  await p.click('.row-check');
+  await p.keyboard.press('/');
+  const active = await p.evaluate(() => document.activeElement.id);
+  check('ショートカット: チェックのあとの / で、検索欄へ移る', active === 'search-input', active);
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);
