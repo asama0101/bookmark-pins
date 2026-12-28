@@ -2487,6 +2487,31 @@ async function openEditing(memo) {
   await c.close();
 }
 
+{
+  const { c, p, other, msgs, errs } = await openEditing('LONG');
+  await p.fill('#edit-title', '');
+  await other.evaluate(() => localStorage.setItem('bookmarks_data', '{broken'));
+  await p.waitForTimeout(300);
+  const memo = await p.locator('#new-memo').inputValue();
+  check('編集中: 保存データが読めなくなったら、削除と言わずに知らせて、入力を移す', memo === 'LONG' && msgs.length === 1 && msgs[0].includes('編集中の「T0」の保存データを読めなくなりました') && !msgs[0].includes('削除') && msgs[0].includes('追加フォームへ移しました') && errs.length === 0, { memo, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other, errs } = await openTwo([bm(0, { loginPassword: 'secret' }), bm(1)]);
+  p.on('dialog', (d) => d.accept());
+  await p.click('#toggle-add-btn');
+  await p.click('[data-target="new-login-password"]');
+  await p.keyboard.press('Escape');
+  await p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.fill('#edit-memo', 'LONG');
+  await delT0(other);
+  await p.waitForTimeout(300);
+  const pw = await p.locator('#new-login-password').evaluate((e) => [e.value, e.type]);
+  const label = await p.textContent('[data-target="new-login-password"]');
+  check('編集中: 追加フォームへ移したパスワードは、伏せて出す', pw[0] === 'secret' && pw[1] === 'password' && label === '表示' && errs.length === 0, { pw, label, errs });
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

@@ -2421,10 +2421,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       document.getElementById('new-group-text').value = d.groupName;
       document.getElementById('new-login-id').value = d.loginId;
       newPasswordInput.value = d.loginPassword;
+      hideNewPassword();
       document.getElementById('new-memo').value = d.memo;
       addPanel.hidden = false;
     }
-    alert('編集中の「' + d.title + '」は、別のタブで削除されたか、インポートで置き換えられました。' +
+    var name = '編集中の「' + state.editBase.title + '」'; // タイトル欄を消していても、どの件か分かるように、最初の名前を出す
+    alert((loadError ? name + 'の保存データを読めなくなりました。' : name + 'は、別のタブで削除されたか、インポートで置き換えられました。') +
       (free ? '入力中の内容を、追加フォームへ移しました。' : '追加フォームも入力中のため、編集の内容は残せませんでした。'));
   }
 
@@ -3610,10 +3612,15 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     function () {}
   );
 
+  // 追加フォームのパスワードを伏せる(前に「表示」にしていても、隠した状態から始める)
+  function hideNewPassword() {
+    newPasswordInput.type = 'password';
+    document.querySelector('[data-target="new-login-password"]').textContent = '表示';
+  }
+
   document.getElementById('toggle-add-btn').addEventListener('click', function () {
     addPanel.hidden = !addPanel.hidden;
-    newPasswordInput.type = 'password'; // 前に「表示」にしていても、開くたびに隠した状態から始める
-    document.querySelector('[data-target="new-login-password"]').textContent = '表示';
+    hideNewPassword(); // 開くたびに隠した状態から始める
     if (!addPanel.hidden) newUrlInput.focus();
   });
 
