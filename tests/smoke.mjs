@@ -2612,6 +2612,55 @@ async function openBoth(data, sel, theirs, mine) {
   await c.close();
 }
 
+// 指摘5: URL の題は URL と分ける(同じ URL の2行、URL で始まる題)
+for (const [name, text, url, title] of [
+  ['貼り付け: 題が URL と同じでも分ける', 'https://a.example.com/x\nhttps://a.example.com/x', 'https://a.example.com/x', 'https://a.example.com/x'],
+  ['貼り付け: URL で始まる題は分ける', 'https://a.example.com の話\nhttps://b.example.com', 'https://b.example.com', 'https://a.example.com の話'],
+]) {
+  await freshAddForm(page);
+  await paste(page, text);
+  const got = await fields(page);
+  check(name, got.url === url && got.title === title, got);
+}
+
+// 指摘6: 社内向けのホスト名は、末尾のドットや localhost・home.arpa でも Google に送らない
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const from = googleReqs.length;
+  const hosts = ['nas.local.', 'intranet.', 'nas.home.arpa', 'app.localhost', 'nas.local', '10.0.0.1', 'ok.example.com'];
+  await open(p, hosts.map((h, i) => bm(i, { url: 'http://' + h, scheme: 'http', domain: h })));
+  for (let i = 0; i < 60 && googleReqs.length === from; i++) await p.waitForTimeout(50);
+  await p.waitForTimeout(300);
+  const domains = [...new Set(googleReqs.slice(from).map((u) => new URL(u).searchParams.get('domain')))];
+  check('ファビコン: 末尾のドット・localhost・home.arpa も送らない', JSON.stringify(domains) === '["ok.example.com"]', domains);
+  await c.close();
+}
+
+// 指摘13: 開けない URL は保存しない。以前の版で保存した件は、URL を変えなければ編集できる
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0, { url: 'https://' })]);
+  const stored = () => p.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+  const added = {};
+  for (const u of ['https://', 'https://a b', 'http://%zz', 'https://ok.example.com/My Page']) {
+    const n = (await stored()).length;
+    await add(p, ' ', u);
+    await p.waitForTimeout(150); // 重複の確認は非同期なので、保存を待ってから数える
+    added[u] = (await stored()).length - n;
+    if (await p.locator('#add-panel').isVisible()) await p.click('#toggle-add-btn');
+  }
+  await p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.fill('#edit-memo', 'z');
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(200);
+  const all = await stored();
+  check('開けない URL は保存せず、パスの空白は通す', Object.values(added).join() === '0,0,0,1' && all.every((b) => b.title), { added, titles: all.map((b) => b.title) });
+  check('以前の版で保存した https:// の件は、メモだけを直せる', all.find((b) => b.id === 'i0').memo === 'z', all[0]);
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

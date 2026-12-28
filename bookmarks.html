@@ -1482,8 +1482,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   /* ---------- URL 判定 ---------- */
 
   function classifyUrl(raw) {
-    if (/^https:\/\//i.test(raw)) return 'https';
-    if (/^http:\/\//i.test(raw)) return 'http';
+    var web = /^(https?):\/\/[^\/?#]*/i.exec(raw);
+    if (web) {
+      if (/\s/.test(web[0])) return null; // ホスト名に空白がある(パスの空白は、ブラウザが開ける)
+      try { new URL(raw); } catch (e) { return null; }
+      return web[1].toLowerCase();
+    }
     if (/^\\\\/.test(raw)) return 'unc';
     if (/^file:\/\/\//i.test(raw)) return 'file';
     return null;
@@ -1521,7 +1525,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   // 貼り付けた「タイトル+改行+URL」を分ける。空行を除いてちょうど2行で、2行目だけが URL のときに限る
   function parseTitleAndUrl(text) {
     var lines = String(text).split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
-    if (lines.length !== 2 || classifyUrl(lines[0]) || !classifyUrl(lines[1])) return null;
+    if (lines.length !== 2 || !classifyUrl(lines[1])) return null;
+    if (classifyUrl(lines[0]) && lines[0] !== lines[1] && !/\s/.test(lines[0])) return null; // 別々の URL が2行。URL で始まる題は通す
     return { title: lines[0], url: lines[1] };
   }
 
@@ -1535,8 +1540,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   // ドットのないホスト名・IP アドレス・社内向けによくある末尾(.local など)は、ファビコンを取りにいかない
   function canFetchFavicon(domain) {
-    return !!domain && domain.indexOf('.') !== -1 && !/^[\d.]+$/.test(domain) &&
-      !/\.(local|localdomain|internal|intranet|lan|corp|home|test)$/i.test(domain);
+    domain = (domain || '').replace(/\.$/, ''); // 末尾のドット(nas.local.)は、無いものとして見る
+    return domain.indexOf('.') !== -1 && !/^[\d.]+$/.test(domain) &&
+      !/\.(local|localdomain|internal|intranet|lan|corp|home|test|localhost|home\.arpa)$/i.test(domain);
   }
 
   // scheme==='unc'もfile同様アイコン固定表示にする(ローカル/ネットワークパスにfaviconは意味を持たないため)
@@ -3514,7 +3520,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var url = form.url.value.trim();
-      var scheme = classifyUrl(url);
+      var scheme = url === b.url ? b.scheme : classifyUrl(url); // URL を変えないなら、以前の版で保存した URL も、そのまま通す
       if (!scheme) {
         alert('URLは http:// / https:// / file:/// / UNC パス(\\\\server\\share)のいずれかで始まる必要があります。');
         return;
@@ -3528,7 +3534,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       function changed(k) { return JSON.stringify(raw[k]) !== JSON.stringify(base[k]); }
       var v = {
         url: url,
-        title: form.title.value.trim() || deriveTentativeTitle(url, scheme),
+        title: form.title.value.trim() || deriveTentativeTitle(url, scheme) || url,
         tags: picker.tags.slice(),
         groupName: form.group.value,
         loginId: form.loginId.value.trim() || null,
@@ -3678,7 +3684,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     }
 
     addTagPicker.commit(); // 入力欄に残っている未確定のタグも含める
-    var title = newTitleInput.value.trim() || deriveTentativeTitle(url, scheme);
+    var title = newTitleInput.value.trim() || deriveTentativeTitle(url, scheme) || url;
     var domain = deriveDomain(url, scheme);
     var tags = addTagPicker.tags.slice();
     var groupName = document.getElementById('new-group-text').value;
