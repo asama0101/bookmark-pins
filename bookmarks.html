@@ -2029,6 +2029,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   document.getElementById('select-end-btn').addEventListener('click', function () {
     state.selectMode = false;
     render();
+    document.getElementById('select-toggle-btn').focus(); // 押したボタンは隠れるので、「選択」へ戻す
   });
   document.getElementById('select-visible-btn').addEventListener('click', function () {
     getFiltered().forEach(function (b) { state.selectedIds[b.id] = true; });
@@ -2289,7 +2290,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     state.filterGroup = null;
     render();
   }
-  document.getElementById('filter-clear-btn').addEventListener('click', clearFilter);
+  document.getElementById('filter-clear-btn').addEventListener('click', function () {
+    clearFilter();
+    searchInput.focus(); // 押したボタンは隠れるので、検索欄へ移す
+  });
 
   /* ---------- グループ・タグの絞り込みのパネル(kind は 'tag' か 'group') ---------- */
 
@@ -2421,8 +2425,37 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     }
   }
 
+  // 一覧の描き直しで、フォーカスのある要素が作り直されるときに、同じ場所へ戻す関数を返す(描き直す前に呼ぶ)。
+  // 同じカードの同じボタン・入力欄、編集を閉じたら「編集」ボタン、カードが消えたら同じ位置のカードのタイトルへ移す
+  function keepListFocus(container) {
+    var active = document.activeElement;
+    if (!container.contains(active)) return function () {};
+    function cards() { return Array.prototype.slice.call(container.querySelectorAll('.card[data-card-id]')); }
+    var card = active.closest('.card');
+    var index = Math.max(cards().indexOf(card), 0);
+    var id = card && card.getAttribute('data-card-id');
+    var action = active.getAttribute('data-action');
+    var tag = active.getAttribute('data-tag');
+    var caret = active.closest('.edit-form') && active.selectionStart !== undefined ? [active.selectionStart, active.selectionEnd] : null;
+    return function () {
+      var list = cards();
+      var same = list.filter(function (c) { return c.getAttribute('data-card-id') === id; })[0];
+      var form = same && same.querySelector('.edit-form');
+      var to = null;
+      if (form) to = active.id && form.querySelector('#' + active.id);
+      else if (same && active.closest('.edit-form')) to = same.querySelector('[data-action="edit"]');
+      else if (same && active.classList.contains('row-check')) to = same.querySelector('.row-check');
+      else if (same && action) to = same.querySelector('[data-action="' + action + '"]' + (tag !== null ? '[data-tag="' + CSS.escape(tag) + '"]' : ''));
+      if (!to) to = (same || list[Math.min(index, list.length - 1)] || document).querySelector(list.length ? '.card-title a, #edit-url' : '#toggle-add-btn');
+      if (!to) return;
+      to.focus({ preventScroll: true });
+      if (form && caret && to.setSelectionRange) to.setSelectionRange(caret[0], caret[1]);
+    };
+  }
+
   function renderList() {
     var container = document.getElementById('bookmark-list');
+    var restoreFocus = keepListFocus(container);
     var items = sortItems(getFiltered());
     var reorderable = canReorder();
 
@@ -2525,6 +2558,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     });
 
     collapseRowTags(container); // タグのチップが 3 行を超えるカードは、残りを「+N」にまとめる
+    restoreFocus();
   }
 
   /* ---------- タグ管理モーダル ---------- */
@@ -2540,7 +2574,47 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     if (e.target === tagManageOverlay) closeTagManageModal(); // 背景クリックで閉じる
   });
 
+  // 管理を開いている間は、背後の画面を操作できないようにする(Tab で抜けない)
+  function setBackgroundInert(on) {
+    Array.prototype.forEach.call(document.body.children, function (el) { if (el !== tagManageOverlay) el.inert = on; });
+  }
+
+  // 管理の一覧で最後にいた行(キー・位置)と、そこで押したボタン。描き直しのあとに、ここへフォーカスを戻す。「新しく作って付ける」にいたら null
+  var manageFocus = null;
+  var MANAGE_ROW_ACTIONS = ['toggle-tag-color', 'bulk-open', 'edit-tag', 'delete-tag'];
+  tagManageList.addEventListener('focusin', function (e) {
+    var row = e.target.closest('.tag-manage-row');
+    if (!row) return;
+    var action = e.target.getAttribute('data-action');
+    manageFocus = {
+      key: row.getAttribute('data-tag'),
+      index: Array.prototype.indexOf.call(tagManageList.children, row),
+      action: MANAGE_ROW_ACTIONS.indexOf(action) !== -1 ? action : manageFocus && manageFocus.action
+    };
+  });
+  document.getElementById('bulk-new').addEventListener('focusin', function () { manageFocus = null; });
+
+  // 描き直しで消えた・隠れたボタンの代わりに、いまの段階で次に使う場所へフォーカスを移す
+  function restoreManageFocus() {
+    var active = document.activeElement;
+    if (tagManageOverlay.contains(active) && active.getClientRects().length) return;
+    var to;
+    if (state.bulk !== null) to = bulkSearch;
+    else if (state.confirmRename !== null) to = tagManageList.querySelector('[data-action="apply-rename"]');
+    else if (state.editingTag !== null) to = tagManageList.querySelector('.tag-rename-input');
+    else if (state.confirmDeleteTag !== null) to = tagManageList.querySelector('[data-action="cancel-tag-edit"]'); // 続けて Enter を押しても消えないよう、「キャンセル」へ
+    else if (manageFocus) {
+      var rows = Array.prototype.slice.call(tagManageList.children);
+      var same = rows.filter(function (r) { return r.getAttribute('data-tag') === manageFocus.key; })[0];
+      var near = rows[Math.min(manageFocus.index, rows.length - 1)]; // 行が消えたら、同じ位置の行へ
+      to = same ? same.querySelector('[data-action="' + manageFocus.action + '"]') : near && near.querySelector('button');
+    }
+    (to || bulkNewInput).focus();
+  }
+
   function openTagManageModal() {
+    manageFocus = null;
+    setBackgroundInert(true);
     state.manageTab = 'group';
     state.bulk = null;
     bulkResult.textContent = '';
@@ -2558,6 +2632,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     state.renameDraft = null;
     state.colorEditing = null;
     state.bulk = null;
+    setBackgroundInert(false);
     tagManageOpenBtn.focus(); // 開いた場所へフォーカスを戻す
   }
 
@@ -2565,6 +2640,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   // 「タグ」「グループ」の 2 つのタブ(state.manageTab)。タグのタブは、改名・削除・色。グループのタブは、改名・削除・色・並べ替え。
   // 行・ボタンのデータ属性と data-action の名前は、2 つのタブで共通。どちらの操作かは state.manageTab で振り分ける。
   function renderTagManageModal() {
+    var hadFocus = tagManageOverlay.contains(document.activeElement);
     var isGroup = state.manageTab === 'group';
     var items = isGroup ? getGroups() : getTags();
     Array.prototype.forEach.call(document.querySelectorAll('[data-manage-tab]'), function (tab) {
@@ -2587,6 +2663,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       });
     });
     renderBulkPicker();
+    if (hadFocus) restoreManageFocus();
   }
 
   /* ---------- 「付け外し」のチェックリスト(管理モーダル) ---------- */
@@ -2887,6 +2964,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     } else if (action === 'cancel-rename') {
       state.confirmRename = null; // 入力に戻る(入力した名前は残す)
     } else if (action === 'apply-rename') {
+      manageFocus.key = tagKey(state.renameDraft); // 改名のあとは、新しい名前の行へ戻す
       if (state.manageTab === 'group') renameGroup(key, state.renameDraft); else renameTag(key, state.renameDraft);
       return;
     } else if (action === 'confirm-delete-tag') {
@@ -2956,7 +3034,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     state.renameDraft = newName; // すぐには適用せず、影響を確認する段階へ
     state.confirmRename = oldKey;
     renderTagManageModal();
-    tagManageList.querySelector('[data-action="apply-rename"]').focus(); // 再描画で消えた「保存」の代わりに、確認の「適用」へ
   });
 
   // 改名として実際に変わるなら、改名前のタグ(グループのタブでは、グループ)の要素(getTags/getGroups の要素)を返す。空・元と同じ名前・存在しないものなら null。
@@ -3566,6 +3643,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       addTagPicker.showAll = false;
       addPanel.hidden = true;
       render();
+      document.getElementById('toggle-add-btn').focus(); // 開いた場所へフォーカスを戻す
     });
   });
 
@@ -3842,9 +3920,11 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
     if (state.editingId !== null || !addPanel.hidden) {
       leaveEdit(function () {
+        var inAdd = addPanel.contains(document.activeElement);
         state.editingId = null;
         addPanel.hidden = true;
         render();
+        if (inAdd) document.getElementById('toggle-add-btn').focus();
       });
       return;
     }
