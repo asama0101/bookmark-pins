@@ -2386,6 +2386,52 @@ for (const [zone, time, want] of [
   await c.close();
 }
 
+// ===== 別のタブの保存で描き直しても、確定前の文字が残る =====
+// p で操作中に、other がカードを開く(開いた記録が保存されて、p が描き直される)
+async function openWithOther(data) {
+  const c = await browser.newContext();
+  await c.route(/^https?:\/\/[^\/]*example\.com/, (r) => r.fulfill({ body: 'x' }));
+  const p = await c.newPage();
+  await open(p, data);
+  const other = await c.newPage();
+  await open(other);
+  const redraw = () => other.locator('.card-title a').last().click().then(() => p.waitForTimeout(300));
+  return { c, p, redraw };
+}
+{
+  const { c, p, redraw } = await openWithOther([bm(0, { tags: ['work'] }), bm(1)]);
+  await p.evaluate(() => { window.asked = 0; window.confirm = () => { window.asked++; return false; }; });
+  await p.locator('[data-action="edit"]').first().click();
+  await p.locator('#edit-tag-text').pressSequentially('wor');
+  await redraw();
+  await p.keyboard.type('X');
+  const value = await p.locator('#edit-tag-text').inputValue();
+  await p.keyboard.press('Escape');
+  const asked = await p.evaluate(() => window.asked);
+  // すでに付いているタグを確定しても、「変更あり」にならない
+  if (await p.locator('.edit-form').count()) {
+    await p.fill('#edit-tag-text', 'work');
+    await p.press('#edit-tag-text', 'Enter');
+    await p.keyboard.press('Escape');
+  }
+  const after = await p.evaluate(() => window.asked);
+  const forms = await p.locator('.edit-form').count();
+  check('編集: 別のタブの変更で描き直しても、確定前のタグが残る', value === 'worX' && asked === 1 && after === 1 && forms === 0, { value, asked, after, forms });
+  await c.close();
+}
+{
+  const { c, p, redraw } = await openWithOther([bm(0, { tags: ['a'] }), bm(1)]);
+  await p.click('#tag-manage-open-btn');
+  await p.click('[data-manage-tab="tag"]');
+  await p.click('[data-action="edit-tag"]');
+  await p.fill('.tag-rename-input', 'newname');
+  await redraw();
+  await p.keyboard.type('Z');
+  const value = await p.locator('.tag-rename-input').inputValue();
+  check('管理: 描き直しても、改名の入力が残る', value === 'newnameZ', value);
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

@@ -2198,7 +2198,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     picker.commit = function () {
       var v = textEl.value.trim();
       textEl.value = '';
-      if (v && add(v)) onManual();
+      if (v) { add(v); onManual(); } // 重複で足さなくても、入力欄は空になったので知らせる
       refresh();
     };
     picker.set = function (tags) {
@@ -2616,6 +2616,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       to = same ? same.querySelector('[data-action="' + manageFocus.action + '"]') : near && near.querySelector('button');
     }
     (to || bulkNewInput).focus();
+    if (to && to.classList.contains('tag-rename-input')) to.setSelectionRange(to.value.length, to.value.length);
   }
 
   function openTagManageModal() {
@@ -3014,6 +3015,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   // スライダーは、動かしている間は行の色の見本だけを変え、離したとき(change)に保存して描き直す
   tagManageList.addEventListener('input', function (e) {
+    if (e.target.classList.contains('tag-rename-input')) state.renameDraft = e.target.value; // 描き直しで消えないよう保つ
     if (!e.target.classList.contains('tag-color-range')) return;
     var row = e.target.closest('.tag-manage-row');
     if (row) row.querySelector('.tag-color-btn').style.setProperty('--h', e.target.value);
@@ -3422,7 +3424,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   function renderEditCard(b) {
     // 入力中の内容(再描画の前の状態)があれば、保存済みの値より優先する
     var d = state.editDraft && state.editDraft.id === b.id ? state.editDraft : {
-      url: b.url, title: b.title, groupName: b.groupName, loginId: b.loginId || '', loginPassword: b.loginPassword || '', memo: b.memo || ''
+      url: b.url, title: b.title, groupName: b.groupName, loginId: b.loginId || '', loginPassword: b.loginPassword || '', memo: b.memo || '', tagText: ''
     };
     return (
       '<article class="card" data-card-id="' + escapeHtml(b.id) + '">' +
@@ -3431,7 +3433,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
           '<form class="edit-form" data-edit-form>' +
             '<div class="field"><label for="edit-url">URL</label><input id="edit-url" type="text" name="url" value="' + escapeHtml(d.url) + '" required></div>' +
             '<div class="field"><label for="edit-title">タイトル</label><input id="edit-title" type="text" name="title" value="' + escapeHtml(d.title) + '" required></div>' +
-            '<div class="field"><label for="edit-tag-text">タグ(Enter かカンマで確定)</label><div class="chip-list" id="edit-tag-chips"></div><input id="edit-tag-text" type="text" placeholder="タグを入力" autocomplete="off"><div class="chip-list" id="edit-tag-suggest"></div></div>' +
+            '<div class="field"><label for="edit-tag-text">タグ(Enter かカンマで確定)</label><div class="chip-list" id="edit-tag-chips"></div><input id="edit-tag-text" type="text" placeholder="タグを入力" autocomplete="off" value="' + escapeHtml(d.tagText) + '"><div class="chip-list" id="edit-tag-suggest"></div></div>' +
             '<div class="field"><label for="edit-group-text">グループ</label><input id="edit-group-text" type="text" name="group" list="group-options" autocomplete="off" placeholder="グループを入力" value="' + escapeHtml(d.groupName) + '"></div>' +
             '<div class="field"><label for="edit-login-id">ログインID</label><input id="edit-login-id" type="text" name="loginId" value="' + escapeHtml(d.loginId) + '"></div>' +
             '<div class="field">' +
@@ -3460,7 +3462,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     function readForm() {
       return {
         id: b.id, url: form.url.value, title: form.title.value, loginId: form.loginId.value,
-        loginPassword: form.loginPassword.value, memo: form.memo.value, tags: picker.tags.slice(), groupName: form.group.value
+        loginPassword: form.loginPassword.value, memo: form.memo.value, tags: picker.tags.slice(), groupName: form.group.value,
+        tagText: document.getElementById('edit-tag-text').value
       };
     }
     function saveDraft() { state.editDraft = readForm(); }
