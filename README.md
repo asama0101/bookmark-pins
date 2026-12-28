@@ -129,4 +129,4 @@ URL だけを入力すると、タイトルにはホスト名が入ります。�
 
 ## ライセンス
 
-[MIT License](LICENSE) です。
+[MIT License](LICENSE) です。ピンのアイコンは [Lucide](https://lucide.dev)（ISC License）のもので、著作権表示と許諾文は `bookmarks.html` の先頭にあります。
