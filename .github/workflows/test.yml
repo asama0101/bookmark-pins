@@ -1,0 +1,23 @@
+# プルリクエストと main への反映のたびに、tests/smoke.mjs を実行する
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm i --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/smoke.mjs
