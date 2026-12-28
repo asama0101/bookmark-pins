@@ -15,6 +15,14 @@ function check(name, ok, detail) {
 const bm = (i, extra) => Object.assign({ id: 'i' + i, url: 'https://e' + i + '.example.com', title: 'T' + i, tags: [], loginId: null, loginPassword: null, memo: null, scheme: 'https', domain: 'e' + i + '.example.com', order: i }, extra);
 
 const browser = await chromium.launch();
+// テストは Google へ通信しない: どの保存領域でも、要求を控えてから止める
+const googleReqs = [];
+const launchedContext = browser.newContext.bind(browser);
+browser.newContext = async () => {
+  const c = await launchedContext();
+  await c.route('https://www.google.com/**', (r) => { googleReqs.push(r.request().url()); return r.abort(); });
+  return c;
+};
 const ctx = await browser.newContext();
 const page = await ctx.newPage();
 async function open(p, data) {
@@ -1793,6 +1801,150 @@ for (const [url, title, want] of [
   await p.keyboard.press('Enter');
   const id = await p.evaluate(() => document.activeElement.id);
   check('Enter で編集を開くと、URL 欄にフォーカスが移る', id === 'edit-url', id);
+  await c.close();
+}
+
+// ===== 削除・インポート・パスワード・外部送信 =====
+const rawAll = (p) => p.evaluate((keys) => keys.map((k) => localStorage.getItem(k)), RAW_KEYS);
+// 確認が出たあと、反映が走るとすれば走り終わるまで待つ(反映は setTimeout(0) のあと)
+const settle = async (p) => {
+  await p.waitForFunction(() => window.asked.length > 0, null, { timeout: 3000 }).catch(() => {});
+  await p.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+};
+const pickFile = (p, obj) => p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(obj)) });
+
+await open(page, [bm(0), bm(1)]);
+await answer(page, false);
+{
+  const before = await rawAll(page);
+  await page.click('.card--list[data-card-id="i0"] [data-action="delete"]');
+  await settle(page);
+  check('削除: キャンセルなら消えない', (await asked(page)).length === 1 && JSON.stringify(await rawAll(page)) === JSON.stringify(before) && (await titles(page)).join() === 'T0,T1', { a: await asked(page), t: await titles(page) });
+  await answer(page, false);
+  await pickFile(page, { version: 4, bookmarks: [bm(5, { groupName: 'n' })], groupOrder: ['n'], tagColors: { n: 1 }, groupColors: { n: 2 } });
+  await settle(page);
+  check('インポート: キャンセルなら変わらない', (await asked(page)).length === 1 && JSON.stringify(await rawAll(page)) === JSON.stringify(before) && (await titles(page)).join() === 'T0,T1', { a: await asked(page), t: await titles(page) });
+}
+
+await open(page, [bm(0)]);
+await answer(page, true);
+await pickFile(page, { version: 4, bookmarks: [bm(1, { url: 'javascript:alert(1)' }), bm(2), bm(3, { url: 'data:text/html,x' })] });
+await page.waitForFunction(() => document.querySelector('#bookmark-list').textContent.includes('T2'), null, { timeout: 3000 }).catch(() => {});
+{
+  const a = await asked(page);
+  const u = await urls(page);
+  check('インポート: javascript: と data: を除外し、件数を確認に出す', a.length === 1 && a[0].includes('2 件は除外') && JSON.stringify(u) === '["https://e2.example.com"]', { a, u });
+}
+
+{
+  const X = '<img src=x onerror="window.xss=1">';
+  const data = [0, 1].map((i) => bm(i, {
+    title: X + i, tags: [X, 'plain' + i], groupName: i ? 'other' : X, memo: X + ' memo' + i,
+    loginId: 'user' + i, loginPassword: 'pass' + i, opens: [Date.now() - 1000 * (i + 1)],
+  }));
+  const extra = { bookmarks_tag_colors: { plain0: 10, plain1: 20 }, bookmarks_group_colors: { other: 30 }, bookmarks_groups_order: ['other', X.toLowerCase()] };
+  // id と order を除き、キーの順をそろえて比べる
+  const shape = async () => ({
+    data: (await storedJson(page, KEY) || []).map((b) => Object.fromEntries(Object.keys(b).filter((k) => k !== 'id' && k !== 'order').sort().map((k) => [k, b[k]]))),
+    extra: await Promise.all(Object.keys(extra).map((k) => storedJson(page, k))),
+  });
+  const xssAfterViewing = async () => {
+    for (const card of await page.locator('.card--list').all()) await card.click({ position: { x: 6, y: 6 } });
+    await page.waitForTimeout(300); // img の読み込み失敗(onerror)が起きる時間
+    return page.evaluate(() => window.xss);
+  };
+  await open(page, data);
+  await page.evaluate((x) => { for (const k in x) localStorage.setItem(k, JSON.stringify(x[k])); }, extra);
+  await page.reload();
+  const x1 = await xssAfterViewing();
+  const before = await shape();
+  const [file] = await Promise.all([page.waitForEvent('download'), page.click('#export-btn')]);
+  const json = JSON.parse(readFileSync(await file.path(), 'utf8'));
+  await page.evaluate(() => localStorage.clear());
+  await open(page);
+  await pickFile(page, json);
+  await waitCards(page, 2);
+  const after = await shape();
+  const x2 = await xssAfterViewing();
+  check('入出力の往復: id と order 以外が一致する', before.data.length === 2 && JSON.stringify(after) === JSON.stringify(before), { before, after });
+  check('入出力の往復: HTML を含む文字は実行されない', x1 === undefined && x2 === undefined, { x1, x2 });
+  await page.evaluate(() => localStorage.clear());
+}
+
+// ボタンを押して、クリップボードが want になるまで少し待ち、中身を返す
+const clipAfterClick = async (selector, want) => {
+  await page.evaluate(() => navigator.clipboard.writeText('-'));
+  await page.click(selector, { timeout: 3000 }).catch(() => {}); // ボタンが無ければ、後の check が落ちる
+  let v;
+  for (let i = 0; i < 30; i++) {
+    v = await page.evaluate(() => navigator.clipboard.readText());
+    if (v === want) break;
+    await page.waitForTimeout(50);
+  }
+  return v;
+};
+await page.bringToFront();
+await open(page, [bm(0, { loginId: 'the-id', loginPassword: 'the-password' })]);
+await page.click('.card--list [data-action="edit"]');
+await page.fill('#edit-memo', 'm');
+await page.click('[data-edit-form] button[type=submit]');
+{
+  const b = (await storedJson(page, KEY))[0];
+  const id = await clipAfterClick('.card--list [data-action="copy-login-id"]', 'the-id');
+  const pw = await clipAfterClick('.card--list [data-action="copy-login-password"]', 'the-password');
+  check('編集の保存でパスワードが残り、コピーの内容も正しい', b.memo === 'm' && b.loginPassword === 'the-password' && id === 'the-id' && pw === 'the-password', { b, id, pw });
+}
+
+await open(page, [bm(0, { tags: ['old', 'keep'] })]);
+await manageTag(page, 'tag', 'delete');
+await page.reload();
+{
+  const tags = (await storedJson(page, KEY))[0].tags;
+  const shown = await page.$$eval('.card--list .row-tag:not(.row-tag-more)', (els) => els.map((e) => e.textContent));
+  check('タグの削除が、開き直しても残る', tags.join() === 'keep' && shown.join() === 'keep', { tags, shown });
+}
+
+await open(page, [bm(0)]);
+await page.evaluate(() => document.addEventListener('click', (e) => e.preventDefault())); // 実際には開かない
+await page.click('.card--list .card-title a');
+{
+  const opens = (await storedJson(page, KEY))[0].opens;
+  check('開いた記録が保存される', Array.isArray(opens) && opens.length === 1, opens);
+}
+
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const from = googleReqs.length;
+  const hosts = ['a.internal', 'a.local', '192.168.0.1', 'nas'];
+  await open(p, hosts.map((h, i) => bm(i, { url: 'http://' + h + '/', scheme: 'http', domain: h })));
+  await p.click('.card--list', { position: { x: 6, y: 6 } });
+  await p.waitForTimeout(300);
+  const internal = googleReqs.slice(from);
+  await add(p, 'Ex', 'https://example.com');
+  for (let i = 0; i < 60 && googleReqs.length === from; i++) await p.waitForTimeout(50);
+  await p.waitForTimeout(200);
+  const domains = [...new Set(googleReqs.slice(from).map((u) => new URL(u).searchParams.get('domain')))];
+  check('ファビコン: 社内向けのホストは送らない', internal.length === 0 && domains.join() === 'example.com', { internal, domains });
+  await c.close();
+}
+
+{
+  const { c, p, other } = await openTwo([bm(0, { tags: ['old'], groupName: 'old' }), bm(1)]);
+  await editRow(p, 'i0');
+  await p.fill('#edit-memo', 'm');
+  await other.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem('bookmarks_data'));
+    data[0].tags = ['new'];
+    data[0].groupName = 'new';
+    data[1].title = 'seen';
+    localStorage.setItem('bookmarks_data', JSON.stringify(data));
+  });
+  // このタブが取り込んで描き直したのを確かめてから、保存する
+  await p.waitForFunction(() => document.querySelector('#bookmark-list').textContent.includes('seen'), null, { timeout: 3000 }).catch(() => {});
+  await submitEdit(p);
+  const b = await storedOne(p, 'i0');
+  check('別タブが変えたタグとグループは、メモだけの編集で戻らない', b.memo === 'm' && b.tags.join() === 'new' && b.groupName === 'new', b);
   await c.close();
 }
 
