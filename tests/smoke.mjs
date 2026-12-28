@@ -2323,6 +2323,69 @@ for (const [zone, time, want] of [
   await c.close();
 }
 
+// 守り: 危険な URL の拒否、noopener、HTML を含む文字の非実行、タグの統合
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  p.setDefaultTimeout(5000);
+  const data = () => p.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+
+  await open(p, [bm(0)]);
+  await add(p, 'x', 'javascript:alert(1)');
+  check('追加: javascript: の URL は保存しない', (await data()).length === 1, await data());
+  await p.click('#toggle-add-btn');
+  await p.locator('[data-action="edit"]').first().click();
+  await p.fill('#edit-url', 'javascript:alert(1)');
+  await p.click('.edit-form button[type=submit]');
+  await p.waitForTimeout(100);
+  check('編集: javascript: の URL は保存しない', (await data())[0].url === 'https://e0.example.com', await data());
+
+  await open(p, [bm(0, { opens: [Date.now() - 1000] })]);
+  await p.locator('.card--list').click({ position: { x: 6, y: 6 } });
+  const rels = await p.$$eval('.top-site, .card-title a, .detail-open', (els) => els.map((e) => e.target + ' ' + e.rel));
+  check('開くリンクは、すべて noopener が付く', rels.length === 3 && rels.every((r) => r === '_blank noopener noreferrer'), rels);
+
+  const X = '"><img src=x onerror="window.xss=1">';
+  await open(p, [bm(0, { title: 'q' + X, tags: ['q' + X], groupName: 'q' + X, memo: 'q' + X, loginId: X, opens: [Date.now()] }), bm(1, { tags: ['q2'] })]);
+  await p.locator('.card--list').first().click({ position: { x: 6, y: 6 } });
+  await p.fill('#search-input', '#q');
+  await p.waitForSelector('#tag-search-suggest li');
+  await p.fill('#search-input', 'q');
+  await p.fill('#search-input', '');
+  await p.locator('[data-action="edit"]').first().click();
+  await p.waitForSelector('#edit-tag-chips .tag-chip');
+  await p.click('[data-action="cancel-edit"]');
+  await p.click('#tag-manage-open-btn');
+  for (const kind of ['group', 'tag']) {
+    await p.click(`[data-manage-tab="${kind}"]`);
+    await p.locator('[data-action="toggle-tag-color"]').first().click();
+    await p.locator('[data-action="bulk-open"]').first().click();
+    await p.click('#bulk-cancel');
+    await p.locator('[data-action="edit-tag"]').first().click();
+    await p.fill('.tag-rename-input', 'z' + X);
+    await p.press('.tag-rename-input', 'Enter');
+    await p.waitForSelector('[data-action="apply-rename"]');
+    await p.click('[data-action="cancel-rename"]');
+    await p.click('[data-action="cancel-tag-edit"]');
+  }
+  await p.waitForTimeout(300);
+  check('HTML を含む文字は、候補・編集・管理・改名・付け外し・検索でも実行されない', (await p.evaluate(() => window.xss)) === undefined);
+
+  await open(p, [bm(0, { tags: ['a', 'B'] }), bm(1, { tags: ['a'] })]);
+  // 色は、そのタグを持つ件を入れたあとに指定して読み直す(使われていない色は消される)
+  await p.evaluate(() => localStorage.setItem('bookmarks_tag_colors', JSON.stringify({ a: 10, b: 200 })));
+  await open(p);
+  await p.click('#tag-manage-open-btn');
+  await p.click('[data-manage-tab="tag"]');
+  await p.click('[data-action="edit-tag"][data-tag="a"]');
+  await p.fill('.tag-rename-input', 'b');
+  await p.press('.tag-rename-input', 'Enter');
+  await p.click('[data-action="apply-rename"]');
+  const merged = { t: (await data()).map((b) => b.tags), c: await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_tag_colors'))) };
+  check('タグの統合: 重複せず、既存の表記と色を残す', JSON.stringify(merged) === '{"t":[["B"],["B"]],"c":{"b":200}}', merged);
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);
