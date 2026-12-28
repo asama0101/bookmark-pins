@@ -2096,6 +2096,71 @@ for (const [zone, time, want] of [
   await c.close();
 }
 
+// 編集中の入力を、検索・Esc・別の行の編集で、黙って捨てない
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0), bm(1)]);
+  await p.evaluate(() => { window.said = []; window.ok = false; window.confirm = (m) => { window.said.push(m); return window.ok; }; });
+  const memo = () => p.evaluate(() => { const e = document.querySelector('#edit-memo'); return e && e.closest('[data-card-id]').dataset.cardId + ':' + e.value; });
+  const said = () => p.evaluate(() => window.said.splice(0));
+  const wait = () => p.waitForTimeout(200);
+
+  await editRow(p, 'i0');
+  await p.fill('#edit-memo', '書きかけ');
+  await p.fill('#search-input', 'T1');
+  const hidden = (await memo()) === null;
+  await p.fill('#search-input', '');
+  const back = await memo();
+  check('編集中: 検索で隠れても、入力が残る', hidden && back === 'i0:書きかけ' && (await said()).length === 0, { hidden, back });
+
+  if (back === null) { await editRow(p, 'i0'); await p.fill('#edit-memo', '書きかけ'); }
+  await p.focus('#edit-memo');
+  await p.keyboard.press('Escape');
+  await wait();
+  const esc = { memo: await memo(), said: await said() };
+  check('編集中: Esc は確認し、キャンセルなら入力が残る', esc.memo === 'i0:書きかけ' && esc.said.length === 1 && esc.said[0].includes('「T0」'), esc);
+
+  if (esc.memo === null) { await editRow(p, 'i0'); await p.fill('#edit-memo', '書きかけ'); }
+  await editRow(p, 'i1');
+  await wait();
+  const other = { memo: await memo(), said: await said() };
+  check('編集中: 別の行の編集は確認し、キャンセルなら入力が残る', other.memo === 'i0:書きかけ' && other.said.length === 1, other);
+
+  await p.evaluate(() => { window.ok = true; });
+  if (other.memo === 'i0:書きかけ') await editRow(p, 'i1');
+  await wait();
+  const moved = { memo: await memo(), said: await said() };
+  check('編集中: 破棄してよければ、別の行の編集に移る', moved.memo === 'i1:' && moved.said.length === 1, moved);
+
+  await p.keyboard.press('Escape');
+  await wait();
+  check('編集中: 変更がなければ、Esc は確認なしで閉じる', (await memo()) === null && (await said()).length === 0);
+  const stored = await storedJson(p, KEY);
+  check('編集中: 破棄した入力は保存されない', stored.every((b) => !b.memo), stored);
+
+  // 隠れていた編集の続きを保存できる
+  await editRow(p, 'i0');
+  await p.fill('#edit-memo', '続き');
+  await p.fill('#search-input', 'T1');
+  await p.fill('#search-input', '');
+  if (await memo()) await p.click('.edit-form button[type=submit]');
+  check('編集中: 隠れたあとに戻って保存できる', (await storedJson(p, KEY))[0].memo === '続き', await storedJson(p, KEY));
+  await c.close();
+}
+
+// UNC パスの # と % は、リンクでもそのままの文字として扱う
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const url = '\\\\srv\\share\\C# 100%25\\a#1';
+  await open(p, [bm(0, { url, scheme: 'unc', domain: null })]);
+  const got = await p.$eval('.card--list .card-title a', (a) => ({ host: a.host, path: decodeURIComponent(a.pathname), hash: a.hash }));
+  check('UNC パスの # と % が、別の場所を指さない', got.host === 'srv' && got.path === '/share/C# 100%25/a#1' && got.hash === '', got);
+  check('UNC パスの保存値は変わらない', (await storedJson(p, KEY))[0].url === url);
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

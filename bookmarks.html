@@ -1504,7 +1504,8 @@
   // UNCパスはブラウザのfile://ハンドリングに直接渡せないため、表示直前にfile://表記へ変換する。
   // 保存値(b.url)自体は変換しない(design-audit CP-Aで確定: 環境依存の表記ゆれをsanitizeBookmark段階に持ち込まないため)
   function resolveOpenHref(b) {
-    if (b.scheme === 'unc') return 'file:' + b.url.replace(/\\/g, '/');
+    // UNC パスの % と # はただの文字なので、URL の記号として読まれないように変換する
+    if (b.scheme === 'unc') return 'file:' + b.url.replace(/%/g, '%25').replace(/#/g, '%23').replace(/\\/g, '/');
     return b.url;
   }
 
@@ -2034,9 +2035,10 @@
     if (state.filterUntagged && countUntagged() === 0) state.filterUntagged = false;
     // 絞り込み中のグループが無くなった(改名・削除・統合・編集で消えた)ら、絞り込みを外す
     if (state.filterGroup === '' ? countUngrouped() === 0 : state.filterGroup !== null && !getGroups().some(function (g) { return g.key === state.filterGroup; })) state.filterGroup = null;
-    // 編集中のブックマークが、絞り込み・検索で見えなくなった場合、見えない編集フォームを破棄する
+    // 編集中のブックマークが、絞り込み・検索で見えなくなった場合、編集を終える。保存していない変更があれば残し、また見えたときに続きから編集できる
     var visibleIds = getFiltered().map(function (b) { return b.id; });
-    if (state.editingId !== null && visibleIds.indexOf(state.editingId) === -1) state.editingId = null;
+    if (state.editingId !== null && visibleIds.indexOf(state.editingId) === -1 &&
+      !(hasUnsavedEdit() && bookmarks.some(function (b) { return b.id === state.editingId; }))) state.editingId = null;
     // 詳細パネルに出しているブックマークが、削除・絞り込み・検索で見えなくなったら、選択を外す
     if (state.selectedId !== null && visibleIds.indexOf(state.selectedId) === -1) state.selectedId = null;
     renderTopSites();
@@ -2369,10 +2371,29 @@
     if (kind && !filterPanels[kind].popover.contains(e.target) && e.target !== filterPanels[kind].btn) closeFilterPanels();
   });
 
+  // 編集フォームに、保存していない変更があるか
+  function hasUnsavedEdit() {
+    return state.editingId !== null && !!state.editDraft && state.editDraft.id === state.editingId &&
+      JSON.stringify(state.editDraft) !== JSON.stringify(state.editBase);
+  }
+
+  // いまの編集を終えて fn を呼ぶ。保存していない変更があれば、破棄してよいか聞く
+  function leaveEdit(fn) {
+    if (hasUnsavedEdit()) afterConfirm('編集中の「' + state.editBase.title + '」に、保存していない変更があります。破棄しますか?', fn);
+    else fn();
+  }
+
   // 編集を始める。編集フォームは全幅で出て、押した場所から離れることがあるので、フォームを見える位置へ動かす
   function startEdit(id) {
-    state.editingId = id;
-    state.editDraft = null;
+    if (id === state.editingId) showEdit(); // 編集中の件を、詳細からもう一度開いた。入力中の内容は残す
+    else leaveEdit(function () {
+      state.editingId = id;
+      state.editDraft = null;
+      showEdit();
+    });
+  }
+
+  function showEdit() {
     render();
     var form = document.querySelector('.edit-form');
     if (form) {
@@ -3800,11 +3821,12 @@
       return;
     }
 
-    var closedForm = false;
-    if (state.editingId !== null) { state.editingId = null; closedForm = true; }
-    if (!addPanel.hidden) { addPanel.hidden = true; closedForm = true; }
-    if (closedForm) {
-      render();
+    if (state.editingId !== null || !addPanel.hidden) {
+      leaveEdit(function () {
+        state.editingId = null;
+        addPanel.hidden = true;
+        render();
+      });
       return;
     }
 
