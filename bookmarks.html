@@ -1006,6 +1006,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   .detail dl > div { background: var(--ivory); border-radius: 14px; padding: 10px 14px; }
   .detail dt { font-size: 0.78rem; font-weight: 600; color: var(--ink-soft); margin-bottom: 2px; }
   .detail dd { margin: 0; font-size: 0.95rem; line-height: 1.55; overflow-wrap: anywhere; }
+  .detail dd.detail-memo { white-space: pre-wrap; } /* 入力した改行のとおりに見せる */
   .detail dd.mono { font-family: var(--font-mono); font-size: 0.85rem; }
   .detail dd:has(.detail-copy) { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .detail-copy { font-family: inherit; font-size: 0.85rem; font-weight: 600; flex: none; padding: 4px 14px; border: none; border-radius: 999px; background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(40, 60, 90, 0.15); }
@@ -2232,7 +2233,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   // タイトルのクリック・Enter・よく開くサイトのどれも、最終的にリンクの click を経由するため、ここで開いた日時を記録する。
   // 保存だけで render() は呼ばない(開く操作を妨げない。よく開くサイトは次の描画で更新される)。
-  document.addEventListener('click', function (e) {
+  function recordOpen(e) {
     var link = e.target.closest('.card-title a, .top-site, .detail-open');
     if (!link) return;
     var id = link.closest('[data-card-id]').getAttribute('data-card-id');
@@ -2241,7 +2242,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     var now = Date.now();
     b.opens = recentOpens(b, now).concat(now);
     saveData(bookmarks, true); // サイトを開く操作を alert で止めない
-  });
+  }
+  document.addEventListener('click', recordOpen);
+  document.addEventListener('auxclick', function (e) { if (e.button === 1) recordOpen(e); }); // 中クリックは click にならない。右クリックは数えない
 
   // タグの色相(0〜359)。タグ管理で選んだ色があればそれ、なければタグのキーから決める(同じタグはいつも同じ色)
   function tagHue(key) {
@@ -3395,7 +3398,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         '<button type="button" class="icon-btn detail-edit" data-action="detail-edit" aria-label="編集" title="編集">' + ICONS.edit + '</button></div>' +
       '<dl>' +
         '<div><dt>URL</dt><dd class="mono">' + escapeHtml(b.url) + '</dd></div>' +
-        (b.memo ? '<div><dt>メモ</dt><dd>' + highlightText(b.memo, tokens) + '</dd></div>' : '') +
+        (b.memo ? '<div><dt>メモ</dt><dd class="detail-memo">' + highlightText(b.memo, tokens) + '</dd></div>' : '') +
         (b.groupName ? '<div><dt>グループ</dt><dd>' + escapeHtml(b.groupName) + '</dd></div>' : '') +
         (b.tags.length ? '<div><dt>タグ</dt><dd>' + b.tags.map(function (t) { return highlightText(t, tokens); }).join(' / ') + '</dd></div>' : '') +
         (b.loginId ? '<div><dt>ログインID</dt><dd class="mono">' + escapeHtml(b.loginId) + copyBtn('copy-login-id') + '</dd></div>' : '') +

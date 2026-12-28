@@ -1917,6 +1917,22 @@ await page.click('.card--list .card-title a');
   check('開いた記録が保存される', Array.isArray(opens) && opens.length === 1, opens);
 }
 
+await open(page, [bm(0, { memo: '1行目\n2行目\n3行目' })]);
+await page.evaluate(() => document.addEventListener('auxclick', (e) => e.preventDefault())); // 実際には開かない
+{
+  const count = async () => ((await storedJson(page, KEY))[0].opens || []).length;
+  await page.click('.card--list .card-title a', { button: 'right' });
+  check('右クリックは、開いた回数に数えない', (await count()) === 0, await count());
+  await page.click('.card--list .card-title a', { button: 'middle' });
+  check('中クリックで開いた分も、開いた回数に数える', (await count()) === 1, await count());
+  await page.evaluate(() => document.querySelector('.card--list').click()); // 余白のクリックで詳細を出す
+  const lines = await page.evaluate(() => {
+    const dt = [...document.querySelectorAll('#detail dt')].find((e) => e.textContent === 'メモ');
+    return dt.nextElementSibling.innerText.split('\n');
+  });
+  check('詳細のメモに、改行がそのまま出る', lines.join('|') === '1行目|2行目|3行目', lines);
+}
+
 {
   const c = await browser.newContext();
   const p = await c.newPage();
