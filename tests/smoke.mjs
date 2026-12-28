@@ -2572,6 +2572,46 @@ async function openConflict() {
   await c.close();
 }
 
+// p と other が同じ件の編集を開き、p が mine を入れたあと、other が theirs を保存する
+async function openBoth(data, sel, theirs, mine) {
+  const t = await openTwo(data);
+  const edit = (q) => q.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  const save = async (q) => { await q.click('[data-edit-form] button[type=submit]'); await t.p.waitForTimeout(250); };
+  await edit(t.p);
+  await edit(t.other);
+  await t.p.fill(sel, mine); // 先に入力して、下書きを作る(入力前だと、フォームは別タブの値で取り直される)
+  await t.other.fill(sel, theirs);
+  await save(t.other);
+  const stored = () => t.p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data'))[0]);
+  return Object.assign(t, { edit, save, stored });
+}
+{
+  const { c, p, save, stored, errs } = await openBoth([bm(0, { memo: '10\n20' }), bm(1)], '#edit-memo', '1020', 'x');
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.dismiss(); });
+  await save(p);
+  const memo = (await stored()).memo;
+  check('衝突: 別タブがメモの改行だけを変えても、上書きの前に聞く', memo === '1020' && msgs.length === 1 && msgs[0].includes('メモ') && errs.length === 0, { memo, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other, edit, save, stored, errs } = await openBoth([bm(0), bm(1)], '#edit-memo', 'B1', 'mine');
+  const msgs = [];
+  p.on('dialog', async (d) => {
+    msgs.push(d.message());
+    if (msgs.length > 1) return d.dismiss();
+    await edit(other); // 確認を出している間に、同じ項目をさらに変える
+    await other.fill('#edit-memo', 'B2');
+    await save(other);
+    await d.accept();
+  });
+  await save(p);
+  await p.waitForTimeout(500);
+  const memo = (await stored()).memo;
+  check('衝突: 確認の間にさらに変わったら、もう一度聞き、キャンセルなら別タブの値が残る', memo === 'B2' && msgs.length === 2 && errs.length === 0, { memo, msgs, errs });
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

@@ -3538,10 +3538,14 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       function save() {
         var cur = bookmarks.find(function (x) { return x.id === id; }); // 保存の失敗や確認のあとは bookmarks が作り直されるので、取り直す
         if (!cur) { render(); return; } // 別のタブで削除された。知らせるのと、入力を移すのは render()(rescueDraft)
-        // 自分が変えた項目を、別のタブも変えていたら、上書きしてよいか聞く。改行はフォームで変わるので、比べない
-        function norm(x) { return (x || '').replace(/[\r\n]/g, ''); }
+        // 自分が変えた項目を、別のタブも変えていたら、上書きしてよいか聞く。改行はフォームで変わるので、そろえて比べる
+        // メモ(textarea)は改行の形と先頭の改行だけが変わる。ほかの欄(1行の入力欄)は改行を落とす
+        function norm(k, x) {
+          x = x || '';
+          return k === 'memo' ? x.replace(/\r\n?/g, '\n').replace(/^\n+/, '') : x.replace(/[\r\n]/g, '');
+        }
         var conflicts = Object.keys(CONFLICT_LABELS).filter(function (k) {
-          return changed(k) && norm(cur[k]) !== norm(base[k]) && norm(cur[k]) !== norm(v[k]);
+          return changed(k) && norm(k, cur[k]) !== norm(k, base[k]) && norm(k, cur[k]) !== norm(k, v[k]);
         });
         if (conflicts.length) {
           afterConfirm('別のタブで、' + conflicts.map(function (k) { return CONFLICT_LABELS[k]; }).join('・') + 'が変更されています。入力した内容で上書きしますか?', function () {
