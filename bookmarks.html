@@ -2048,7 +2048,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     // 絞り込み中のグループが無くなった(改名・削除・統合・編集で消えた)ら、絞り込みを外す
     if (state.filterGroup === '' ? countUngrouped() === 0 : state.filterGroup !== null && !getGroups().some(function (g) { return g.key === state.filterGroup; })) state.filterGroup = null;
     // 編集中のブックマークが、絞り込み・検索で見えなくなった場合、編集を終える。保存していない変更があれば残し、また見えたときに続きから編集できる
-    if (hasUnsavedEdit() && !bookmarks.some(function (b) { return b.id === state.editingId; })) rescueDraft();
+    var moved = hasUnsavedEdit() && !bookmarks.some(function (b) { return b.id === state.editingId; }) && rescueDraft();
     var visibleIds = getFiltered().map(function (b) { return b.id; });
     if (state.editingId !== null && visibleIds.indexOf(state.editingId) === -1 &&
       !(hasUnsavedEdit() && bookmarks.some(function (b) { return b.id === state.editingId; }))) state.editingId = null;
@@ -2067,6 +2067,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     renderSelectBar();
 
     syncHeaderHeight();
+    if (moved) { // 描き直しがフォーカスを動かすので、最後に行う
+      addPanel.scrollIntoView();
+      newUrlInput.focus();
+    }
   }
 
   // ヘッダーの実際の高さ(折り返しで変動する)をCSSカスタムプロパティに反映し、
@@ -2379,13 +2383,16 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       JSON.stringify(state.editDraft) !== JSON.stringify(state.editBase);
   }
 
-  // 編集中の件が別のタブで無くなったとき、入力中の内容を追加フォームへ移す。追加フォームも入力中なら、上書きせずに知らせるだけにする
+  // 編集中の件が別のタブで無くなったとき、入力中の内容を追加フォームへ移す。追加フォームも入力中なら、置き換えてよいか聞く。移したら true
   function rescueDraft() {
     var d = state.editDraft;
     var free = !addTagPicker.tags.length && !newPasswordInput.value &&
       ['new-url', 'new-title', 'new-tag-text', 'new-group-text', 'new-login-id', 'new-memo'].every(function (id) { return !document.getElementById(id).value.trim(); });
     state.editingId = null;
-    if (free) {
+    var name = '編集中の「' + state.editBase.title + '」'; // タイトル欄を消していても、どの件か分かるように、最初の名前を出す
+    var reason = loadError ? name + 'の保存データを読めなくなりました。' : name + 'は、別のタブで削除されたか、インポートで置き換えられました。';
+    var move = free || confirm(reason + '追加フォームの書きかけを、編集していた内容で置き換えますか?(キャンセルすると、編集していた内容は失われます)');
+    if (move) {
       newUrlInput.value = d.url;
       newTitleInput.value = d.title;
       addTagPicker.set(d.tags);
@@ -2396,13 +2403,13 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       hideNewPassword();
       document.getElementById('new-memo').value = d.memo;
       addPanel.hidden = false;
+      rescued = d;
     }
-    var name = '編集中の「' + state.editBase.title + '」'; // タイトル欄を消していても、どの件か分かるように、最初の名前を出す
-    alert((loadError ? name + 'の保存データを読めなくなりました。' : name + 'は、別のタブで削除されたか、インポートで置き換えられました。') +
-      (free ? '入力中の内容を、追加フォームへ移しました。' : '追加フォームも入力中のため、編集の内容は残せませんでした。'));
+    if (free) alert(reason + '入力中の内容を、追加フォームへ移しました。');
+    return move;
   }
 
-  window.addEventListener('beforeunload', function (e) { if (hasUnsavedEdit()) e.preventDefault(); });
+  window.addEventListener('beforeunload', function (e) { if (hasUnsavedEdit() || rescued) e.preventDefault(); });
 
   // いまの編集を終えて fn を呼ぶ。保存していない変更があれば、破棄してよいか聞く
   function leaveEdit(fn) {
@@ -3597,7 +3604,28 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     document.querySelector('[data-target="new-login-password"]').textContent = '表示';
   }
 
+  // 編集から移した内容(rescueDraft の下書き)。追加フォームに、保存しないまま残っている間だけ入る。ほかの件に混ざらないよう、閉じる前に聞く
+  var rescued = null;
+
+  // 追加フォームを空にして閉じる
+  function clearAddForm() {
+    addForm.reset();
+    autoTitle = '';
+    addTagPicker.set([]);
+    addTagPicker.showAll = false;
+    addPanel.hidden = true;
+    rescued = null;
+  }
+
+  // 移した内容を破棄してよいか聞き、OK なら追加フォームを空にして閉じる
+  function discardRescued() {
+    if (!confirm('追加フォームへ移した内容は、まだ保存していません。破棄しますか?')) return;
+    clearAddForm();
+    document.getElementById('toggle-add-btn').focus();
+  }
+
   document.getElementById('toggle-add-btn').addEventListener('click', function () {
+    if (rescued) { discardRescued(); return; }
     addPanel.hidden = !addPanel.hidden;
     hideNewPassword(); // 開くたびに隠した状態から始める
     if (!addPanel.hidden) newUrlInput.focus();
@@ -3640,6 +3668,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     var loginPassword = document.getElementById('new-login-password').value || null;
     var memo = document.getElementById('new-memo').value.trim() ? document.getElementById('new-memo').value : null;
 
+    var before = rescued;
     withDuplicateCheck(url, undefined, function () {
       var id = makeId();
       bookmarks.push({
@@ -3657,11 +3686,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       });
 
       if (!saveData(bookmarks)) return;
-      addForm.reset();
-      autoTitle = '';
-      addTagPicker.set([]);
-      addTagPicker.showAll = false;
-      addPanel.hidden = true;
+      if (rescued === before) clearAddForm(); // 確認の間に、編集の内容が移ってきていたら、消さずに残す
       // 追加した件が見えないなら、絞り込み、次に検索の順で外す(追加できていないように見えるため)
       function hidden() { return !getFiltered().some(function (b) { return b.id === id; }); }
       if (hidden()) state.filterTag = state.filterGroup = null;
@@ -3670,7 +3695,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         updateSearchClearVisibility();
       }
       render();
-      document.getElementById('toggle-add-btn').focus(); // 開いた場所へフォーカスを戻す
+      if (addPanel.hidden) document.getElementById('toggle-add-btn').focus(); // 開いた場所へフォーカスを戻す
     });
   });
 
@@ -3940,6 +3965,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         return;
       }
       closeTagManageModal();
+      return;
+    }
+
+    // 移した内容は、編集フォームとは別に、1段階として閉じる
+    if (rescued) {
+      discardRescued();
       return;
     }
 

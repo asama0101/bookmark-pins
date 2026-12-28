@@ -2451,7 +2451,7 @@ async function openWithOther(data) {
 async function openEditing(memo) {
   const t = await openTwo([bm(0), bm(1)]);
   const msgs = [];
-  t.p.on('dialog', async (d) => { msgs.push(d.type() + ':' + d.message()); await (d.message().includes('置き換えます') ? d.dismiss() : d.accept()); });
+  t.p.on('dialog', async (d) => { msgs.push(d.type() + ':' + d.message()); await (d.message().includes('で置き換えます。') ? d.dismiss() : d.accept()); });
   await t.p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
   await t.p.fill('#edit-memo', memo);
   return Object.assign(t, { msgs });
@@ -2479,17 +2479,146 @@ async function openEditing(memo) {
   await delT0(other);
   await p.waitForTimeout(300);
   const url = await p.locator('#new-url').inputValue(), memo = await p.locator('#new-memo').inputValue();
-  check('編集中: 追加フォームが入力中なら、上書きせずに残せないと知らせる', url === 'https://typing.example.com' && memo === '' && msgs.length === 1 && msgs[0].includes('残せませんでした') && errs.length === 0, { url, memo, msgs, errs });
+  check('編集中: 追加フォームが入力中なら、置き換えるか聞き、OK なら全部の欄を置き換える', url === 'https://e0.example.com' && memo === 'LONG' && msgs.length === 1 && msgs[0].startsWith('confirm:') && msgs[0].includes('別のタブで削除された') && msgs[0].includes('書きかけ') && !msgs[0].includes('LONG') && errs.length === 0, { url, memo, msgs, errs });
+  await c.close();
+}
+// 別のタブで消えた件の編集の内容を、追加フォームへ移す
+const ADD_IDS = ['new-url', 'new-title', 'new-tag-text', 'new-group-text', 'new-login-id', 'new-login-password', 'new-memo'];
+const addFields = (p) => p.evaluate((ids) => ids.map((id) => document.getElementById(id).value).concat([...document.querySelectorAll('#new-tag-chips .tag-chip')].map((e) => e.dataset.name)), ADD_IDS);
+const MOVED = ['https://e0.example.com', 'T0', 'half', 'grp', 'uid', 'SECRETPW', 'LONG', 'tag1'];
+const EMPTY = ['', '', '', '', '', '', ''];
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const DISCARD = '追加フォームへ移した内容は、まだ保存していません。破棄しますか?';
+// p で i0 を編集する。answer.ok で、確認への答えを変える
+async function openMoving() {
+  const t = await openTwo([bm(0, { tags: ['tag1'], groupName: 'grp', loginId: 'uid', loginPassword: 'SECRETPW' }), bm(1), bm(2)]);
+  const msgs = [], answer = { ok: true };
+  t.p.on('dialog', async (d) => { msgs.push(d.type() + ':' + d.message()); await (answer.ok ? d.accept() : d.dismiss()); });
+  await t.p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await t.p.fill('#edit-memo', 'LONG');
+  await t.p.fill('#edit-tag-text', 'half');
+  const lose = async () => { await delT0(t.other); await t.p.waitForTimeout(300); };
+  const shown = () => t.p.locator('#add-panel').isVisible();
+  return Object.assign(t, { msgs, answer, lose, shown });
+}
+{
+  const { c, p, msgs, lose, errs } = await openMoving();
+  await p.evaluate(() => { document.body.style.minHeight = '5000px'; window.scrollTo(0, 2000); });
+  await lose();
+  const got = await addFields(p);
+  const at = await p.evaluate(() => { const r = document.getElementById('new-url').getBoundingClientRect(); return { focus: document.activeElement.id, top: r.top, bottom: r.bottom, header: document.querySelector('.app-header').getBoundingClientRect().bottom, height: innerHeight }; });
+  check('移した内容: 全部の欄が移り、知らせの文に値が出ない', sameJson(got, MOVED) && msgs.length === 1 && msgs[0].startsWith('alert:') && !['SECRETPW', 'uid', 'LONG', 'half', 'tag1', 'grp'].some((v) => msgs[0].includes(v)) && errs.length === 0, { got, msgs, errs });
+  check('移した内容: 追加フォームが見える位置へ動き、URL 欄にフォーカスする', at.focus === 'new-url' && at.top >= at.header && at.bottom <= at.height, at);
+  await c.close();
+}
+for (const [name, close] of [['Esc', (p) => p.keyboard.press('Escape')], ['+ 追加', (p) => p.click('#toggle-add-btn')]]) {
+  const { c, p, msgs, answer, lose, shown, errs } = await openMoving();
+  await lose();
+  msgs.length = 0;
+  answer.ok = false;
+  await close(p);
+  await p.waitForTimeout(150);
+  const kept = { shown: await shown(), fields: await addFields(p), msgs: msgs.slice() };
+  check('移した内容: ' + name + ' で閉じる前に聞き、キャンセルなら何も変えない', kept.shown && sameJson(kept.fields, MOVED) && sameJson(kept.msgs, ['confirm:' + DISCARD]), kept);
+  answer.ok = true;
+  await close(p);
+  await p.waitForTimeout(150);
+  const closed = { shown: await shown(), fields: await addFields(p) };
+  check('移した内容: ' + name + ' の確認で OK なら、空にして閉じる', !closed.shown && sameJson(closed.fields, EMPTY), closed);
+  if (!(await shown())) await p.click('#toggle-add-btn');
+  await paste(p, 'Other\nhttps://other.example.org/');
+  await p.click('#add-form button[type=submit]');
+  await p.waitForTimeout(150);
+  const last = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).pop());
+  check('移した内容: ' + name + ' で破棄したあと、別のサイトの件に混ざらない', last.title === 'Other' && !last.tags.length && !last.groupName && last.loginId === null && last.loginPassword === null && last.memo === null && errs.length === 0, { last, errs });
+  // 印が下りたので、普通の書きかけは、今までどおり聞かずに閉じて残す
+  msgs.length = 0;
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-memo', 'draft');
+  await close(p);
+  await p.waitForTimeout(150);
+  const plain = { shown: await shown(), memo: await p.inputValue('#new-memo'), msgs };
+  check('移した内容: ' + name + ' で普通の書きかけは、聞かずに閉じて残す', !plain.shown && plain.memo === 'draft' && !msgs.length, plain);
   await c.close();
 }
 {
-  const { c, p, other, msgs, errs } = await openEditing('LONG');
+  const { c, p, msgs, lose } = await openMoving();
+  await lose();
+  msgs.length = 0;
+  await p.click('#new-memo');
+  await p.reload();
+  const before = msgs.slice();
+  check('移した内容: 再読み込みの前に確認が出る', before.length === 1 && before[0].startsWith('beforeunload:'), before);
+  await c.close();
+}
+{
+  const { c, p, msgs, lose, shown } = await openMoving();
+  await lose();
+  await p.click('#add-form button[type=submit]');
+  await p.waitForTimeout(150);
+  msgs.length = 0;
+  const last = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).pop());
+  await p.reload();
+  check('移した内容: 保存したら、もう聞かない', last.loginPassword === 'SECRETPW' && sameJson(last.tags, ['tag1', 'half']) && !(await shown()) && !msgs.length, { last, msgs });
+  await c.close();
+}
+// 書きかけの判定は、どの欄に1つだけ入れても働く。キャンセルなら書きかけが残り、編集の内容は捨てる
+for (const id of [...ADD_IDS, 'chip']) {
+  const { c, p, msgs, answer, lose, errs } = await openMoving();
+  await p.click('#toggle-add-btn');
+  await p.fill(id === 'chip' ? '#new-tag-text' : '#' + id, 'typing');
+  if (id === 'chip') await p.press('#new-tag-text', 'Enter');
+  const before = await addFields(p); // URL を打つと、題が自動で入ることがある
+  answer.ok = false;
+  await lose();
+  const got = { fields: await addFields(p), forms: await p.locator('.edit-form').count(), msgs: msgs.slice() };
+  msgs.length = 0;
+  await p.click('#toggle-add-btn');
+  check('書きかけ(' + id + ')があれば、置き換えるか聞き、キャンセルなら書きかけを残す', sameJson(got.fields, before) && got.forms === 0 && got.msgs.length === 1 && got.msgs[0].startsWith('confirm:') && !msgs.length && errs.length === 0, { got, before, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, msgs, answer, lose, shown, errs } = await openMoving();
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-login-id', 'typing');
+  await p.fill('#new-tag-text', 'typed');
+  await p.press('#new-tag-text', 'Enter');
+  await lose();
+  const got = await addFields(p), focus = await p.evaluate(() => document.activeElement.id), first = msgs.slice();
+  answer.ok = false;
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(150);
+  check('書きかけ: OK なら全部の欄を置き換え、閉じる前に聞く', sameJson(got, MOVED) && focus === 'new-url' && first.length === 1 && !['SECRETPW', 'uid', 'LONG', 'half', 'typing'].some((v) => first[0].includes(v)) && msgs[1] === 'confirm:' + DISCARD && (await shown()) && errs.length === 0, { got, focus, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other, msgs, answer, errs } = await openMoving();
   await p.click('#toggle-add-btn');
   await p.fill('#new-memo', 'typing');
-  await delT0(other);
+  answer.ok = false;
+  await other.evaluate(() => localStorage.setItem('bookmarks_data', '{broken'));
   await p.waitForTimeout(300);
-  const url = await p.locator('#new-url').inputValue(), memo = await p.locator('#new-memo').inputValue();
-  check('編集中: 追加フォームの URL が空でも、ほかの欄が入力中なら上書きしない', url === '' && memo === 'typing' && msgs.length === 1 && msgs[0].includes('残せませんでした') && errs.length === 0, { url, memo, msgs, errs });
+  check('書きかけ: 保存データが読めなくなったときも、削除と言わずに聞く', msgs.length === 1 && msgs[0].startsWith('confirm:') && msgs[0].includes('保存データを読めなくなりました') && !msgs[0].includes('削除') && (await p.inputValue('#new-memo')) === 'typing' && errs.length === 0, { msgs, errs });
+  await c.close();
+}
+// 追加の重複の確認中に、編集中の件が消えても、移した内容を追加の後片付けで消さない
+{
+  const { c, p, other, errs } = await openTwo([bm(0), bm(1)]);
+  await p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.fill('#edit-memo', 'LONG');
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-url', 'https://e1.example.com');
+  await p.fill('#new-title', 'dup');
+  const msgs = [];
+  p.on('dialog', async (d) => {
+    msgs.push(d.message());
+    if (msgs.length === 1) await other.evaluate(() => localStorage.setItem('bookmarks_data', JSON.stringify(JSON.parse(localStorage.getItem('bookmarks_data')).slice(1))));
+    await d.accept();
+  });
+  await p.click('#add-form button[type=submit]');
+  await p.waitForTimeout(500);
+  const got = { titles: await storedTitles(p), memo: await p.inputValue('#new-memo'), shown: await p.locator('#add-panel').isVisible(), msgs };
+  check('移した内容: 追加の確認中に移っても、消さずに開いたまま残す', sameJson(got.titles, ['T1', 'dup']) && got.memo === 'LONG' && got.shown && msgs.length === 2 && errs.length === 0, { got, errs });
   await c.close();
 }
 {
