@@ -2161,6 +2161,101 @@ for (const [zone, time, want] of [
   await c.close();
 }
 
+// キーボードの位置(フォーカス)が、操作のあとに失われない
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0, { groupName: 'g', tags: ['t'] }), bm(1, { groupName: 'h', tags: ['t'] }), bm(2, { groupName: 'h' })]);
+  const where = () => p.evaluate(() => {
+    const a = document.activeElement;
+    const box = a.closest('[data-card-id], .tag-manage-row');
+    return (box ? (box.dataset.cardId || box.dataset.tag) + ' ' : '') + (a.dataset.action || a.id || a.className || a.tagName);
+  });
+  const at = async (name, want) => { await p.waitForTimeout(120); const got = await where(); check('フォーカス: ' + name, got === want, { got, want }); };
+  const press = async (sel, key = 'Enter') => { await p.focus(sel); await p.keyboard.press(key); };
+  const card = (id, act) => '.card[data-card-id="' + id + '"] [data-action="' + act + '"]';
+  const row = (key, act) => '.tag-manage-row[data-tag="' + key + '"] [data-action="' + act + '"]';
+
+  // 一覧
+  await press(card('i1', 'edit'));
+  await at('編集を開くと URL 欄', 'i1 edit-url');
+  await p.fill('#edit-memo', 'abcd');
+  await p.evaluate(() => document.querySelector('#edit-memo').setSelectionRange(2, 2));
+  await p.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'bookmarks_data' })));
+  await at('入力中に描き直されても、同じ欄', 'i1 edit-memo');
+  await p.keyboard.type('X');
+  check('フォーカス: 描き直されても、入力の位置が変わらない', (await p.inputValue('#edit-memo')) === 'abXcd', await p.inputValue('#edit-memo'));
+  await press('.edit-form button[type=submit]');
+  await at('編集を保存すると、その行の「編集」', 'i1 edit');
+  await press(card('i1', 'edit'));
+  await press('[data-action="cancel-edit"]');
+  await at('編集をキャンセルすると、その行の「編集」', 'i1 edit');
+  await press(card('i1', 'delete'));
+  await waitCards(p, 2);
+  await at('削除すると、同じ位置の行のタイトル', 'i2 A');
+  await press('#toggle-add-btn');
+  await p.fill('#new-url', 'https://new.example.com');
+  await p.keyboard.press('Enter');
+  await waitCards(p, 3);
+  await at('追加を保存すると「+ 追加」', 'toggle-add-btn');
+  await press('#toggle-add-btn');
+  await p.keyboard.press('Escape');
+  await at('追加を Esc で閉じると「+ 追加」', 'toggle-add-btn');
+  await press('#select-toggle-btn');
+  await press('#select-end-btn');
+  await at('選択を終えると「選択」', 'select-toggle-btn');
+  await pickTag(p, 't');
+  await press('#filter-clear-btn');
+  await at('絞り込みを解除すると検索欄', 'search-input');
+
+  // 管理
+  await press('#tag-manage-open-btn');
+  await press(row('g', 'edit-tag'));
+  await at('改名を開くと入力欄', 'g tag-rename-input');
+  await p.keyboard.press('Escape');
+  await at('改名を Esc で閉じると、その行の「改名」', 'g edit-tag');
+  await press(row('g', 'edit-tag'));
+  await p.fill('.tag-rename-input', 'g2');
+  await p.keyboard.press('Enter');
+  await at('改名の確認では「適用」', 'g apply-rename');
+  await p.keyboard.press('Enter');
+  await at('改名すると、新しい名前の行の「改名」', 'g2 edit-tag');
+  await press(row('g2', 'bulk-open'));
+  await at('付け外しを開くと検索欄', 'bulk-search');
+  await press('#bulk-cancel');
+  await at('付け外しをキャンセルすると、その行の「付け外し」', 'g2 bulk-open');
+  await press(row('g2', 'toggle-tag-color'));
+  await at('色を開いても、その行の色のボタン', 'g2 toggle-tag-color');
+  await p.keyboard.press('Enter'); // 色の選択を閉じる
+  await press(row('g2', 'delete-tag'));
+  await at('削除の確認では「キャンセル」', 'g2 cancel-tag-edit');
+  await p.keyboard.press('Enter');
+  await at('削除をキャンセルすると、その行の「削除」', 'g2 delete-tag');
+  await press(row('g2', 'delete-tag'));
+  await press(row('g2', 'confirm-delete-tag'));
+  await at('削除すると、残った行', 'h toggle-tag-color');
+  await press(row('h', 'delete-tag'));
+  await press(row('h', 'confirm-delete-tag'));
+  await at('最後の1件を削除すると、新しい名前の欄', 'bulk-new-input');
+  await p.keyboard.type('n');
+  await p.keyboard.press('Enter');
+  await at('新しく作って付けると検索欄', 'bulk-search');
+  await p.keyboard.press('Escape');
+  await at('新しく作って付けるを閉じると、新しい名前の欄', 'bulk-new-input');
+  const out = [];
+  for (let i = 0; i < 12; i++) {
+    await p.keyboard.press('Tab');
+    const o = await p.evaluate(() => { const a = document.activeElement; return a === document.body || a.closest('#tag-manage-overlay') ? '' : a.id || a.tagName; });
+    if (o) out.push(o);
+  }
+  check('フォーカス: 管理を開いている間、Tab で背後へ抜けない', out.length === 0, out);
+  await p.keyboard.press('Escape');
+  await at('管理を閉じると「管理」', 'tag-manage-open-btn');
+  await p.keyboard.press('Tab');
+  check('フォーカス: 管理を閉じたあとは、背後を操作できる', (await where()) !== 'BODY' && (await p.evaluate(() => !document.querySelector('[inert]'))), await where());
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);
