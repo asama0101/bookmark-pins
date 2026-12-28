@@ -2064,6 +2064,38 @@ for (const [name, tab, key, before, change, want] of [
   await c.close();
 }
 
+// 取り込める件が 0 件の JSON では、確認も出さずに中断し、データを変えない
+for (const [name, json, note] of [
+  ['無関係な配列', [1, 'a', { name: 'x' }], '3 件を除外'],
+  ['bookmarks が空', { version: 4, bookmarks: [], groupOrder: [], tagColors: {}, groupColors: {} }, ''],
+]) {
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0, { tags: ['t'] }), bm(1)]);
+  await p.evaluate(() => { window.said = []; window.alert = (m) => window.said.push('alert:' + m); window.confirm = (m) => { window.said.push('confirm:' + m); return true; }; });
+  const before = JSON.stringify(await rawAll(p));
+  await pickFile(p, json);
+  await p.waitForFunction(() => window.said.length > 0, null, { timeout: 3000 }).catch(() => {});
+  await p.waitForTimeout(300);
+  const said = await p.evaluate(() => window.said);
+  check('インポート: ' + name + 'なら、中断してデータを変えない', said.length === 1 && said[0].startsWith('alert:インポートできるブックマークがありません') && said[0].includes(note) && JSON.stringify(await rawAll(p)) === before && (await titles(p)).join() === 'T0,T1', { said, titles: await titles(p) });
+  await c.close();
+}
+
+// エクスポートのファイル名は、端末の日付にする(世界標準時の日付ではない)
+for (const [zone, time, want] of [
+  ['Asia/Tokyo', '2026-01-02T08:30:00+09:00', '2026-01-02'],
+  ['America/New_York', '2026-01-02T20:30:00-05:00', '2026-01-02'],
+]) {
+  const c = await browser.newContext({ timezoneId: zone });
+  const p = await c.newPage();
+  await p.clock.setFixedTime(new Date(time));
+  await open(p, [bm(0)]);
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#export-btn')]);
+  check('エクスポートの日付は端末の日付: ' + zone, dl.suggestedFilename() === 'bookmarks-export-' + want + '.json', dl.suggestedFilename());
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

@@ -3655,7 +3655,7 @@
     var blob = new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
-    var stamp = new Date().toISOString().slice(0, 10);
+    var stamp = new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD。toISOString は世界標準時なので、日本では朝 9 時まで前日になる
     a.href = url;
     a.download = 'bookmarks-' + (locked ? 'broken-' : 'export-') + stamp + '.json';
     document.body.appendChild(a);
@@ -3707,6 +3707,10 @@
       unifyTagNames(sanitized);
       unifyGroupNames(sanitized);
       var skipped = list.length - sanitized.length;
+      if (!sanitized.length) { // 無関係な JSON で、全件を消さない
+        alert('インポートできるブックマークがありません' + (skipped ? '(URL不正のため ' + skipped + ' 件を除外)' : '') + '。現在のデータは変更していません。');
+        return;
+      }
       // 確認の表示中に別のタブが保存していたら、新しい件数で聞き直す
       function ask(again) {
         var shown = localStorage.getItem(STORAGE_KEY);
