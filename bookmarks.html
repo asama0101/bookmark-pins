@@ -428,7 +428,7 @@
   .main { min-width: 0; }
 
   /* スクロールで動かした要素が、固定のヘッダー・件数表示の行・区画の見出しの下に隠れないようにする */
-  html { scroll-padding-top: calc(var(--sticky-h) + 48px); }
+  html { scroll-padding-top: calc(var(--sticky-h) + 48px); scroll-padding-bottom: 12px; }
 
   .side-col, .detail {
     position: sticky;
@@ -838,6 +838,11 @@
   #bookmark-list.list-mode .seal { grid-column: 2; width: 32px; height: 32px; border-radius: 10px; }
   #bookmark-list.list-mode .seal img, #bookmark-list.list-mode .seal svg { width: 18px; height: 18px; }
   #bookmark-list.list-mode .card--list .card-title { grid-column: 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* タイトル欄は省略のためにはみ出しを隠すので、リンクのフォーカス枠は欄の外側に出す */
+  @supports selector(:has(a)) {
+    #bookmark-list.list-mode .card-title:has(a:focus-visible) { outline: 3px solid var(--amber); outline-offset: 3px; }
+    #bookmark-list.list-mode .card-title a:focus-visible { outline: none; }
+  }
   #bookmark-list.list-mode .row-memo-preview { grid-column: 4; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #bookmark-list.list-mode .row-tags { grid-column: 5; min-width: 0; }
   #bookmark-list.list-mode .row-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1229,6 +1234,11 @@
   'use strict';
 
   var STORAGE_KEY = 'bookmarks_data';
+  var GROUPS_ORDER_KEY = 'bookmarks_groups_order';
+  var TAG_COLOR_KEY = 'bookmarks_tag_colors';
+  var GROUP_COLOR_KEY = 'bookmarks_group_colors';
+  var RAW_KEYS = [STORAGE_KEY, GROUPS_ORDER_KEY, TAG_COLOR_KEY, GROUP_COLOR_KEY];
+  var LOCKED_MESSAGE = '保存データを読めず、控えも作れなかったため、保存を止めています。「エクスポート」で元のデータを取り出してください。';
   var SUGGEST_MAX = 10; // タグ入力で、入力が空のときに出す既存タグの候補の数
   var RECENT_MS = 28 * 24 * 60 * 60 * 1000; // 「よく開く」の集計期間(28日)
   var TOP_SITES_MAX = 10;
@@ -1236,6 +1246,7 @@
     search: '',
     editingId: null,
     editDraft: null,        // 編集フォームの入力中の内容({ id, url, title, loginId, loginPassword, memo, tags })。再描画で消えないよう保つ。保存しない
+    editBase: null,         // 編集フォームに最初に入れた値(形は editDraft と同じ)。保存では、これと違う項目だけを書く。保存しない
     selectedId: null,      // 詳細パネルに出しているブックマークのID。無ければnull。保存しない
     filterTag: null,       // 絞り込み中のタグのキー(小文字)。無ければnull。保存しない
     filterUntagged: false,  // 「タグなし」で絞り込み中か。保存しない
@@ -1269,7 +1280,28 @@
     return (b.opens || []).filter(function (t) { return now - t <= RECENT_MS; });
   }
 
+  // 読めないデータがあるときの状態。null は通常、'saved' は控えを作れた、'locked' は作れず保存を止めている
+  var loadError = null;
+  var rescuedRaw = null; // 'locked' の間にエクスポートで取り出した、読めない bookmarks_data の文字列
+
+  // 4つのキーの生の文字列を <キー>_broken へ写す。1つでも書けなければ false
+  function backupBroken(raw) {
+    try {
+      // 同じ内容の控えがあれば、写さない(色と並びが空に書き換わったあとで、控えを上書きしないため)
+      if (localStorage.getItem(STORAGE_KEY + '_broken') === raw) return true;
+      RAW_KEYS.slice(1).forEach(function (k) {
+        var v = localStorage.getItem(k);
+        if (v !== null) localStorage.setItem(k + '_broken', v);
+      });
+      localStorage.setItem(STORAGE_KEY + '_broken', raw); // 控えがそろった目印になるので、最後に書く
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function loadData() {
+    loadError = null;
     var raw = null;
     try {
       raw = localStorage.getItem(STORAGE_KEY);
@@ -1300,14 +1332,34 @@
 
       return parsed;
     } catch (e) {
-      // 読めないデータは、次の保存で上書きされて失われないよう、別のキーへ退避する
-      if (raw) { try { localStorage.setItem(STORAGE_KEY + '_broken', raw); } catch (e2) { /* 退避できなくても起動は続ける */ } }
+      // 読めないデータは、次の保存で上書きされて失われないよう、別のキーへ退避する。取り出し済みのデータは、退避しない
+      if (raw && raw !== rescuedRaw) loadError = backupBroken(raw) ? 'saved' : 'locked';
       return [];
     }
   }
 
-  function saveData(data) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  // JSON にして保存する。失敗したら false を返し、quiet でなければ知らせる
+  function store(key, value, quiet) {
+    if (loadError === 'locked') {
+      if (!quiet) alert(LOCKED_MESSAGE);
+      return false;
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+      if (key === STORAGE_KEY) loadError = null; // 保存し直せたので、「読めませんでした」は出さない
+      return true;
+    } catch (e) {
+      if (!quiet) alert('保存できませんでした。ブラウザの保存領域がいっぱいの可能性があります。「エクスポート」で、保存済みの内容を退避してください。');
+      return false;
+    }
+  }
+
+  // 失敗したら bookmarks を保存済みの内容に読み直して(要素はすべて別のオブジェクトになる)、quiet でなければ描き直す
+  function saveData(data, quiet) {
+    if (store(STORAGE_KEY, data, quiet)) return true;
+    bookmarks = loadData();
+    if (!quiet) render();
+    return false;
   }
 
   var bookmarks = loadData();
@@ -1328,7 +1380,6 @@
   // グループの並び(グループのキー(小文字)の配列)。グループ管理で決める。無ければ空。
   // 旧キー bookmarks_group_order は、旧版で「タグごとの区画の順」(タグのキー)に使っていた。新しい意味では読めないので、起動時に消す。
   // 旧キー bookmarks_tag_order(タグの手動の並び)は廃止した(名前順)ので、これも消す
-  var GROUPS_ORDER_KEY = 'bookmarks_groups_order';
   try { localStorage.removeItem('bookmarks_group_order'); } catch (e) { /* 消せなくても起動は続ける */ }
   try { localStorage.removeItem('bookmarks_tag_order'); } catch (e) { /* 消せなくても起動は続ける */ }
   function loadGroupOrder() {
@@ -1337,7 +1388,7 @@
   var groupOrder = loadGroupOrder();
 
   function saveGroupOrder() {
-    localStorage.setItem(GROUPS_ORDER_KEY, JSON.stringify(groupOrder));
+    if (!store(GROUPS_ORDER_KEY, groupOrder)) groupOrder = loadGroupOrder();
   }
 
   // 一覧の表示('tile' か 'list')。好みなので、ブックマークのデータとは別のキーに持ち、エクスポートには含めない。
@@ -1369,7 +1420,6 @@
 
   // タグごとの色(タグのキー → 色相 0〜359)。選んでいない(自動。タグ名から決める)タグは持たない。
   // ブックマークのデータとは別のキーに持ち、エクスポート/インポートには含める。使われなくなったタグは pruneUnusedKeys() が外す
-  var TAG_COLOR_KEY = 'bookmarks_tag_colors';
   var TAG_COLOR_PRESETS = [0, 25, 45, 75, 140, 165, 190, 215, 245, 275, 305, 335]; // タグ管理で選べる基本の色(色相)
   function sanitizeColors(raw) {
     var out = Object.create(null);
@@ -1381,22 +1431,20 @@
     }
     return out;
   }
-  var tagColors = (function () {
-    try { return sanitizeColors(JSON.parse(localStorage.getItem(TAG_COLOR_KEY))); } catch (e) { return Object.create(null); }
-  })();
+  function loadColors(key) {
+    try { return sanitizeColors(JSON.parse(localStorage.getItem(key))); } catch (e) { return Object.create(null); }
+  }
+  var tagColors = loadColors(TAG_COLOR_KEY);
 
   function saveTagColors() {
-    localStorage.setItem(TAG_COLOR_KEY, JSON.stringify(tagColors));
+    if (!store(TAG_COLOR_KEY, tagColors)) tagColors = loadColors(TAG_COLOR_KEY);
   }
 
   // グループごとの色(グループのキー → 色相 0〜359)。タグの色とは別に持つ(同名のタグとグループは別の色にできる)。持ち方はタグの色と同じ
-  var GROUP_COLOR_KEY = 'bookmarks_group_colors';
-  var groupColors = (function () {
-    try { return sanitizeColors(JSON.parse(localStorage.getItem(GROUP_COLOR_KEY))); } catch (e) { return Object.create(null); }
-  })();
+  var groupColors = loadColors(GROUP_COLOR_KEY);
 
   function saveGroupColors() {
-    localStorage.setItem(GROUP_COLOR_KEY, JSON.stringify(groupColors));
+    if (!store(GROUP_COLOR_KEY, groupColors)) groupColors = loadColors(GROUP_COLOR_KEY);
   }
 
   function makeId() {
@@ -1640,20 +1688,21 @@
 
   // 使われなくなったタグ・グループ(削除・編集などで消えたもの)を色・グループの並びから外す。変わったときだけ保存する
   function pruneUnusedKeys() {
+    var canSave = !syncingFromStorage && loadError !== 'locked';
     var used = Object.create(null);
     bookmarks.forEach(function (b) { b.tags.forEach(function (t) { used[tagKey(t)] = true; }); });
     Object.keys(tagColors).forEach(function (k) {
-      if (!used[k]) { delete tagColors[k]; if (!syncingFromStorage) saveTagColors(); }
+      if (!used[k]) { delete tagColors[k]; if (canSave) saveTagColors(); }
     });
     var usedGroups = Object.create(null);
     bookmarks.forEach(function (b) { if (b.groupName) usedGroups[tagKey(b.groupName)] = true; });
     Object.keys(groupColors).forEach(function (k) {
-      if (!usedGroups[k]) { delete groupColors[k]; if (!syncingFromStorage) saveGroupColors(); }
+      if (!usedGroups[k]) { delete groupColors[k]; if (canSave) saveGroupColors(); }
     });
     var keptGroups = groupOrder.filter(function (k) { return usedGroups[k]; });
     if (keptGroups.length !== groupOrder.length) {
       groupOrder = keptGroups;
-      if (!syncingFromStorage) saveGroupOrder();
+      if (canSave) saveGroupOrder();
     }
   }
 
@@ -1760,7 +1809,12 @@
     return plan;
   }
 
-  // 計画を適用する。保存して、再描画する
+  // 編集フォームの下書きと最初の値の、あるものすべてに fn を当てる(片方だけ変えると、触っていない項目が「変えた」ことになる)
+  function patchDraft(fn) {
+    [state.editDraft, state.editBase].forEach(function (d) { if (d) fn(d); });
+  }
+
+  // 計画を適用する。保存して、再描画する。保存できなければ false
   function applyPlan(plan) {
     var byId = Object.create(null);
     bookmarks.forEach(function (b) { byId[b.id] = b; });
@@ -1775,9 +1829,10 @@
       if (isGroup) byId[id].groupName = '';
       else byId[id].tags = byId[id].tags.filter(function (t) { return tagKey(t) !== tagKey(plan.name); });
     });
+    if (!saveData(bookmarks)) return false;
     // 編集フォームを開いている件に変更が入るときは、入力中の下書きも同じ変更にする(あとで保存しても、上書きされない)。入力中のほかの項目は残す
-    var draft = state.editDraft;
-    if (draft && byId[draft.id]) {
+    patchDraft(function (draft) {
+      if (!byId[draft.id]) return;
       // 保存済みのデータではなく、同じ変更だけを下書きに入れる(入力中の未保存のタグ・グループは消さない)
       if (plan.add.indexOf(draft.id) !== -1) {
         if (isGroup) draft.groupName = plan.name; else addTagTo(draft.tags, plan.name);
@@ -1787,9 +1842,9 @@
         else if (tagKey(draft.groupName) === tagKey(plan.name)) draft.groupName = '';
       }
       if ((plan.clear || []).indexOf(draft.id) !== -1) draft.groupName = '';
-    }
-    saveData(bookmarks);
+    });
     render();
+    return true;
   }
 
   // 新しく入力したタグ名の検査(既存に無い名前にだけ使う)。使えれば null、使えなければ文言。
@@ -1935,7 +1990,11 @@
     if (!text) return;
     state.selectPop = null;
     document.getElementById('select-result').textContent = text;
-    applyPlan(plan); // 保存して render() する。選択は残す
+    if (!applyPlan(plan)) { // 保存して render() する。選択は残す
+      state.selectPop = pop;
+      document.getElementById('select-result').textContent = '';
+      renderSelectPop();
+    }
   });
 
   function setSelected(id, on) {
@@ -2158,7 +2217,7 @@
     if (!b) return;
     var now = Date.now();
     b.opens = recentOpens(b, now).concat(now);
-    saveData(bookmarks);
+    saveData(bookmarks, true); // サイトを開く操作を alert で止めない
   });
 
   // タグの色相(0〜359)。タグ管理で選んだ色があればそれ、なければタグのキーから決める(同じタグはいつも同じ色)
@@ -2315,7 +2374,10 @@
     state.editDraft = null;
     render();
     var form = document.querySelector('.edit-form');
-    if (form) form.scrollIntoView({ block: 'nearest' });
+    if (form) {
+      form.scrollIntoView({ block: 'nearest' });
+      form.querySelector('#edit-url').focus({ preventScroll: true });
+    }
   }
 
   function renderList() {
@@ -2360,7 +2422,9 @@
             ? '<div class="search-no-results">' + escapeHtml(filterLabel + ' の中に該当がありません。') +
               ' <button type="button" class="btn-quiet" data-action="clear-filter">解除して全件から検索</button></div>'
             : '<div class="search-no-results">条件に一致するブックマークがありません。絞り込みか検索をクリアしてください。</div>')
-        : '<div class="search-no-results">ブックマークがありません。「+ 追加」から登録してください。</div>';
+        : '<div class="search-no-results">' + (loadError === 'locked' ? LOCKED_MESSAGE
+          : loadError === 'saved' ? '保存データを読めませんでした。元の内容は、ブラウザ内に退避しました(README の「困ったとき」を参照)。'
+          : 'ブックマークがありません。「+ 追加」から登録してください。') + '</div>';
     var clearFilterBtn = container.querySelector('[data-action="clear-filter"]');
     if (clearFilterBtn) clearFilterBtn.addEventListener('click', clearFilter);
 
@@ -2630,9 +2694,14 @@
     var plan = bulkPlan();
     var text = describePlan(plan, true);
     if (!text) return;
+    var bulk = state.bulk;
     state.bulk = null;
     bulkResult.textContent = text;
-    applyPlan(plan); // 保存して render() する(モーダルは、一覧の画面で描き直される)
+    if (!applyPlan(plan)) { // 保存して render() する(モーダルは、一覧の画面で描き直される)
+      state.bulk = bulk;
+      bulkResult.textContent = '';
+      renderTagManageModal();
+    }
   });
 
   // 改名の入力の行(タグ・グループ共通)
@@ -2848,45 +2917,51 @@
     return current && newName && newName !== current.name ? current : null;
   }
 
+  // 改名の入力と確認を閉じる。保存に失敗したときは呼ばない(入力した名前を残す)
+  function closeRename() {
+    state.editingTag = null;
+    state.confirmRename = null;
+    state.renameDraft = null;
+  }
+
   // oldKey のタグを newName に改名する。別の既存のタグ(比較で同じもの)の名前なら統合になり、表記は既存のものに合わせる。
   // 空・元と同じ名前なら何も変えない。確認の段階は呼び出し側(適用ボタン)で済ませてある。
   function renameTag(oldKey, newName) {
     newName = newName.trim();
-    state.editingTag = null;
-    state.confirmRename = null;
-    state.renameDraft = null;
     if (!renameTarget(oldKey, newName)) {
+      closeRename();
       renderTagManageModal();
       return;
     }
     var newKey = tagKey(newName);
     var merged = getTags().filter(function (t) { return t.key === newKey && t.key !== oldKey; })[0];
     var finalName = merged ? merged.name : newName;
-    bookmarks.forEach(function (b) {
+    function renamed(list) { // 統合で重なったタグは、1つにする
       var out = [];
-      b.tags.forEach(function (t) { addTagTo(out, tagKey(t) === oldKey ? finalName : t); });
-      b.tags = out;
-    });
+      list.forEach(function (t) { addTagTo(out, tagKey(t) === oldKey ? finalName : t); });
+      return out;
+    }
+    bookmarks.forEach(function (b) { b.tags = renamed(b.tags); });
+    if (!saveData(bookmarks)) return;
+    closeRename();
     if (state.filterTag === oldKey) state.filterTag = newKey; // 絞り込みは新しい名前へ引き継ぐ
     if (newKey !== oldKey && tagColors[oldKey] !== undefined) { // 色も新しい名前へ引き継ぐ(統合のときは、既存のタグの色を優先する)
       if (tagColors[newKey] === undefined) tagColors[newKey] = tagColors[oldKey];
       delete tagColors[oldKey];
       saveTagColors();
     }
-    var formTags = [];
-    addTagPicker.tags.forEach(function (t) { addTagTo(formTags, tagKey(t) === oldKey ? finalName : t); });
-    addTagPicker.tags = formTags;
-    saveData(bookmarks);
+    patchDraft(function (d) { d.tags = renamed(d.tags); });
+    addTagPicker.tags = renamed(addTagPicker.tags);
     render();
   }
 
   function deleteTag(key) {
+    function removed(list) { return list.filter(function (t) { return tagKey(t) !== key; }); }
+    bookmarks.forEach(function (b) { b.tags = removed(b.tags); });
+    if (!saveData(bookmarks)) return;
     state.confirmDeleteTag = null;
-    bookmarks.forEach(function (b) {
-      b.tags = b.tags.filter(function (t) { return tagKey(t) !== key; });
-    });
-    addTagPicker.tags = addTagPicker.tags.filter(function (t) { return tagKey(t) !== key; });
-    saveData(bookmarks);
+    patchDraft(function (d) { d.tags = removed(d.tags); });
+    addTagPicker.tags = removed(addTagPicker.tags);
     render(); // 絞り込み中のタグが消えていれば、render() が絞り込みを外す
   }
 
@@ -2894,10 +2969,8 @@
   // 空・元と同じ名前なら何も変えない。確認の段階は呼び出し側(適用ボタン)で済ませてある。同名のタグには触れない。
   function renameGroup(oldKey, newName) {
     newName = newName.trim();
-    state.editingTag = null;
-    state.confirmRename = null;
-    state.renameDraft = null;
     if (!renameTarget(oldKey, newName)) {
+      closeRename();
       renderTagManageModal();
       return;
     }
@@ -2907,6 +2980,9 @@
     bookmarks.forEach(function (b) {
       if (tagKey(b.groupName) === oldKey) b.groupName = finalName;
     });
+    if (!saveData(bookmarks)) return;
+    closeRename();
+    followGroup(oldKey, finalName);
     if (state.filterGroup === oldKey) state.filterGroup = newKey; // 絞り込みは新しい名前へ引き継ぐ
     groupOrder = sanitizeTagOrder(groupOrder.map(function (k) { return k === oldKey ? newKey : k; })); // 並びは新しい名前へ引き継ぐ(統合で重なったら先の位置)
     saveGroupOrder();
@@ -2915,17 +2991,24 @@
       delete groupColors[oldKey];
       saveGroupColors();
     }
-    saveData(bookmarks);
     render();
+  }
+
+  // 編集・追加フォームのグループ欄が、改名・削除した名前なら、合わせて変える(あとで保存しても、古い名前が戻らない)
+  function followGroup(key, name) {
+    function follow(o, prop) { if (tagKey(o[prop].trim()) === key) o[prop] = name; }
+    patchDraft(function (d) { follow(d, 'groupName'); });
+    follow(document.getElementById('new-group-text'), 'value');
   }
 
   // key のグループを、全ブックマークから外す。ブックマークは残る
   function deleteGroup(key) {
-    state.confirmDeleteTag = null;
     bookmarks.forEach(function (b) {
       if (tagKey(b.groupName) === key) b.groupName = '';
     });
-    saveData(bookmarks);
+    if (!saveData(bookmarks)) return;
+    state.confirmDeleteTag = null;
+    followGroup(key, '');
     render(); // 絞り込み中のグループが消えていれば、render() が絞り込みを外す
   }
 
@@ -3025,7 +3108,7 @@
     if (after) toIdx += 1;
     bookmarks.splice(toIdx, 0, dragged);
     bookmarks.forEach(function (x, i) { x.order = i; });
-    saveData(bookmarks);
+    if (!saveData(bookmarks)) return;
     render();
   }
 
@@ -3067,7 +3150,7 @@
   };
 
   function iconButton(action, label, icon) {
-    return '<button type="button" tabindex="-1" class="icon-btn" data-action="' + action + '" aria-label="' + label + '" title="' + label + '">' + icon + '</button>';
+    return '<button type="button" class="icon-btn" data-action="' + action + '" aria-label="' + label + '" title="' + label + '">' + icon + '</button>';
   }
 
   // カードの 2 行目。メモがあれば(検索語を強調した)メモ、無ければホスト名。file:・UNC はホスト名が無いので、パス(URL 欄の値)を出す。保存値は書き換えない
@@ -3155,7 +3238,7 @@
           check +
           grip +
           '<div class="seal">' + iconHtml + '</div>' +
-          '<h3 class="card-title"><a href="' + escapeHtml(resolveOpenHref(b)) + '" target="_blank" rel="noopener noreferrer" tabindex="-1">' + highlightText(b.title, tokens) + '</a></h3>' +
+          '<h3 class="card-title"><a href="' + escapeHtml(resolveOpenHref(b)) + '" target="_blank" rel="noopener noreferrer">' + highlightText(b.title, tokens) + '</a></h3>' +
         '</div>' +
         memoPreviewHtml +
         '<div class="row-foot">' +
@@ -3241,12 +3324,13 @@
     var form = card.querySelector('[data-edit-form]');
     var cancelBtn = card.querySelector('[data-action="cancel-edit"]');
     // 入力のたびに下書きを保つ。再描画(タグの絞り込み・検索など)でフォームが作り直されても、入力中の内容が消えない
-    function saveDraft() {
-      state.editDraft = {
+    function readForm() {
+      return {
         id: b.id, url: form.url.value, title: form.title.value, loginId: form.loginId.value,
         loginPassword: form.loginPassword.value, memo: form.memo.value, tags: picker.tags.slice(), groupName: form.group.value
       };
     }
+    function saveDraft() { state.editDraft = readForm(); }
     var picker = createTagPicker(
       document.getElementById('edit-tag-chips'),
       document.getElementById('edit-tag-suggest'),
@@ -3255,6 +3339,7 @@
     );
     var hasDraft = state.editDraft && state.editDraft.id === b.id;
     picker.set(hasDraft ? state.editDraft.tags : b.tags);
+    if (!hasDraft) state.editBase = readForm(); // 下書きがある間は、最初の値を取り直さない
     form.addEventListener('input', saveDraft);
 
     cancelBtn.addEventListener('click', function () {
@@ -3270,30 +3355,71 @@
         alert('URLは http:// / https:// / file:/// / UNC パス(\\\\server\\share)のいずれかで始まる必要があります。');
         return;
       }
-      if (urlKey(url) !== urlKey(b.url) && !confirmDuplicate(url, b.id)) return;
       picker.commit(); // 入力欄に残っている未確定のタグも含める
-      b.url = url;
-      b.scheme = scheme;
-      b.domain = deriveDomain(url, scheme);
-      b.title = form.title.value.trim() || deriveTentativeTitle(url, scheme);
-      b.tags = picker.tags.slice();
-      b.groupName = canonicalGroup(form.group.value);
-      b.loginId = form.loginId.value.trim() || null;
-      b.loginPassword = form.loginPassword.value || null;
-      b.memo = form.memo.value.trim() ? form.memo.value : null;
+      // 確認を待つ間にフォームが描き直されることがあるので、値は先に読み取る
+      var id = b.id;
+      var raw = readForm();
+      var base = state.editBase;
+      // 触っていない項目は書かない(別のタブの変更や改名を、古い値で戻さない)。整える前の値どうしで比べる
+      function changed(k) { return JSON.stringify(raw[k]) !== JSON.stringify(base[k]); }
+      var v = {
+        url: url,
+        title: form.title.value.trim() || deriveTentativeTitle(url, scheme),
+        tags: picker.tags.slice(),
+        groupName: form.group.value,
+        loginId: form.loginId.value.trim() || null,
+        loginPassword: form.loginPassword.value || null,
+        memo: form.memo.value.trim() ? form.memo.value : null
+      };
+      function save() {
+        var cur = bookmarks.find(function (x) { return x.id === id; }); // 保存の失敗や確認のあとは bookmarks が作り直されるので、取り直す
+        if (!cur) {
+          alert('このブックマークは、別のタブで削除されたため、保存できませんでした。');
+          state.editingId = null;
+          render();
+          return;
+        }
+        if (changed('url')) {
+          cur.url = v.url;
+          cur.scheme = scheme;
+          cur.domain = deriveDomain(v.url, scheme);
+        }
+        if (changed('title')) cur.title = v.title;
+        if (changed('tags')) cur.tags = v.tags;
+        if (changed('groupName')) cur.groupName = canonicalGroup(v.groupName);
+        if (changed('loginId')) cur.loginId = v.loginId;
+        if (changed('loginPassword')) cur.loginPassword = v.loginPassword;
+        if (changed('memo')) cur.memo = v.memo;
 
-      saveData(bookmarks);
-      state.editingId = null;
-      render();
+        if (!saveData(bookmarks)) return;
+        state.editingId = null;
+        render();
+      }
+      if (!changed('url') || urlKey(url) === urlKey(b.url)) save(); else withDuplicateCheck(url, id, save);
     });
   }
 
   function handleDelete(id) {
-    if (!confirm('このブックマークを削除しますか?')) return;
-    bookmarks = bookmarks.filter(function (b) { return b.id !== id; });
-    bookmarks.forEach(function (x, i) { x.order = i; }); // 欠番を詰める(追加時の order = 件数 が、既存の order と重ならないように)
-    saveData(bookmarks);
-    render();
+    afterConfirm('このブックマークを削除しますか?', function () {
+      bookmarks = bookmarks.filter(function (b) { return b.id !== id; });
+      bookmarks.forEach(function (x, i) { x.order = i; }); // 欠番を詰める(追加時の order = 件数 が、既存の order と重ならないように)
+      if (!saveData(bookmarks)) return;
+      render();
+    });
+  }
+
+  // confirm が OK なら、別のタブの保存を読み直してから fn を呼ぶ。
+  // confirm の直後はまだ古い値しか読めない。別タブの変更は 1 件ずつ届くので、溜まった分がすべて届くまで少し(50ms)待つ。
+  // storage イベントはまだ届いていないことがあるので、色と並びも読み直す(古いままだと、次の render() が上書きする)
+  function afterConfirm(message, fn) {
+    if (!confirm(message)) return;
+    setTimeout(function () {
+      bookmarks = loadData();
+      groupOrder = loadGroupOrder();
+      tagColors = loadColors(TAG_COLOR_KEY);
+      groupColors = loadColors(GROUP_COLOR_KEY);
+      fn();
+    }, 50);
   }
 
   /* ---------- 追加フォーム ---------- */
@@ -3301,10 +3427,11 @@
   // 末尾の / の有無だけが違う URL は、同じとみなす
   function urlKey(url) { return url.replace(/\/+$/, ''); }
 
-  // 同じ URL のブックマーク(selfId は除く)があれば、保存してよいか聞く。無ければ true
-  function confirmDuplicate(url, selfId) {
+  // 同じ URL のブックマーク(selfId は除く)があれば、保存してよいか聞いてから fn を呼ぶ。無ければすぐ呼ぶ
+  function withDuplicateCheck(url, selfId, fn) {
     var dup = bookmarks.find(function (x) { return x.id !== selfId && urlKey(x.url) === urlKey(url); });
-    return !dup || confirm('この URL は「' + dup.title + '」で登録済みです。それでも保存しますか?');
+    if (!dup) fn();
+    else afterConfirm('この URL は「' + dup.title + '」で登録済みです。それでも保存しますか?', fn);
   }
 
   var addPanel = document.getElementById('add-panel');
@@ -3332,12 +3459,14 @@
     if (!addPanel.hidden) newUrlInput.focus();
   });
 
-  // タイトル未入力時のみ、URLからの仮タイトルで自動補完する
+  // タイトルが空か、前に自動で入れた値のままの間は、URLからの仮タイトルで自動補完する
+  var autoTitle = '';
   newUrlInput.addEventListener('input', function () {
-    if (newTitleInput.value.trim() !== '') return;
+    if (newTitleInput.value.trim() !== '' && newTitleInput.value !== autoTitle) return;
     var scheme = classifyUrl(newUrlInput.value.trim());
     if (!scheme) return;
-    newTitleInput.value = deriveTentativeTitle(newUrlInput.value.trim(), scheme);
+    var tentative = deriveTentativeTitle(newUrlInput.value.trim(), scheme);
+    if (tentative) newTitleInput.value = autoTitle = tentative; // 打っている途中で解析できない URL では変えない
   });
   // 「タイトル+改行+URL」を貼ったときは、URL とタイトルの両方を入れる(input を出さないので、上のホスト名の自動補完は動かない)
   newUrlInput.addEventListener('paste', function (e) {
@@ -3346,6 +3475,7 @@
     e.preventDefault();
     newUrlInput.value = parsed.url;
     newTitleInput.value = parsed.title;
+    autoTitle = ''; // 貼ったタイトルは自動値と扱わない
   });
 
   addForm.addEventListener('submit', function (e) {
@@ -3357,34 +3487,38 @@
       return;
     }
 
-    if (!confirmDuplicate(url)) return;
     addTagPicker.commit(); // 入力欄に残っている未確定のタグも含める
     var title = newTitleInput.value.trim() || deriveTentativeTitle(url, scheme);
     var domain = deriveDomain(url, scheme);
+    var tags = addTagPicker.tags.slice();
+    var groupName = document.getElementById('new-group-text').value;
     var loginId = document.getElementById('new-login-id').value.trim() || null;
     var loginPassword = document.getElementById('new-login-password').value || null;
     var memo = document.getElementById('new-memo').value.trim() ? document.getElementById('new-memo').value : null;
 
-    bookmarks.push({
-      id: makeId(),
-      url: url,
-      title: title,
-      tags: addTagPicker.tags.slice(),
-      groupName: canonicalGroup(document.getElementById('new-group-text').value),
-      loginId: loginId,
-      loginPassword: loginPassword,
-      memo: memo,
-      scheme: scheme,
-      domain: domain,
-      order: bookmarks.length
-    });
+    withDuplicateCheck(url, undefined, function () {
+      bookmarks.push({
+        id: makeId(),
+        url: url,
+        title: title,
+        tags: tags,
+        groupName: canonicalGroup(groupName),
+        loginId: loginId,
+        loginPassword: loginPassword,
+        memo: memo,
+        scheme: scheme,
+        domain: domain,
+        order: bookmarks.length
+      });
 
-    saveData(bookmarks);
-    addForm.reset();
-    addTagPicker.set([]);
-    addTagPicker.showAll = false;
-    addPanel.hidden = true;
-    render();
+      if (!saveData(bookmarks)) return;
+      addForm.reset();
+      autoTitle = '';
+      addTagPicker.set([]);
+      addTagPicker.showAll = false;
+      addPanel.hidden = true;
+      render();
+    });
   });
 
   /* ---------- 検索・ソート ---------- */
@@ -3501,16 +3635,34 @@
   /* ---------- エクスポート / インポート ---------- */
 
   document.getElementById('export-btn').addEventListener('click', function () {
-    var blob = new Blob([JSON.stringify({ version: 4, bookmarks: bookmarks, groupOrder: groupOrder, tagColors: tagColors, groupColors: groupColors }, null, 2)], { type: 'application/json' });
+    var locked = loadError === 'locked';
+    var content = { version: 4, bookmarks: bookmarks, groupOrder: groupOrder, tagColors: tagColors, groupColors: groupColors };
+    if (locked) { // 保存を止めている間は、読めない元の文字列をそのまま取り出す
+      content = {};
+      RAW_KEYS.forEach(function (k) {
+        var v = localStorage.getItem(k);
+        if (v !== null) content[k] = v;
+      });
+    }
+    var blob = new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     var stamp = new Date().toISOString().slice(0, 10);
     a.href = url;
-    a.download = 'bookmarks-export-' + stamp + '.json';
+    a.download = 'bookmarks-' + (locked ? 'broken-' : 'export-') + stamp + '.json';
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+    // ダウンロードはキャンセルや遮断があり得るので、取り出せたと確認できるまで保存を止めておく。
+    // 確認の表示がダウンロードの開始を妨げないよう、少し待ってから聞く
+    if (locked) setTimeout(function () {
+      if (loadError !== 'locked') return;
+      if (!confirm('元のデータのファイルを保存できましたか? OK を押すと、ブックマークの保存を再開します。')) return;
+      rescuedRaw = content[STORAGE_KEY];
+      loadError = null;
+      render();
+    }, 1000);
   });
 
   var importInput = document.getElementById('import-file');
@@ -3547,21 +3699,26 @@
       unifyTagNames(sanitized);
       unifyGroupNames(sanitized);
       var skipped = list.length - sanitized.length;
-      var message = '現在のブックマーク(' + bookmarks.length + ' 件)を、インポートするデータ(' + sanitized.length + ' 件' +
-        (skipped ? '、URL不正のため ' + skipped + ' 件は除外' : '') + ')で置き換えます。よろしいですか?';
-      if (!confirm(message)) {
-        return;
+      // 確認の表示中に別のタブが保存していたら、新しい件数で聞き直す
+      function ask(again) {
+        var shown = localStorage.getItem(STORAGE_KEY);
+        var message = (again ? '別のタブで内容が変わったため、もう一度確認します。' : '') + '現在のブックマーク(' + bookmarks.length + ' 件)を、インポートするデータ(' + sanitized.length + ' 件' +
+          (skipped ? '、URL不正のため ' + skipped + ' 件は除外' : '') + ')で置き換えます。よろしいですか?';
+        afterConfirm(message, function () {
+          if (localStorage.getItem(STORAGE_KEY) !== shown) { ask(true); return; }
+          bookmarks = sanitized;
+          if (!saveData(bookmarks)) return;
+          groupOrder = importedGroupOrder;
+          tagColors = importedColors;
+          groupColors = importedGroupColors;
+          saveGroupOrder();
+          saveTagColors();
+          saveGroupColors();
+          state.editingId = null;
+          render();
+        });
       }
-      bookmarks = sanitized;
-      groupOrder = importedGroupOrder;
-      tagColors = importedColors;
-      groupColors = importedGroupColors;
-      saveData(bookmarks);
-      saveGroupOrder();
-      saveTagColors();
-      saveGroupColors();
-      state.editingId = null;
-      render();
+      ask();
     };
     reader.readAsText(file);
   });
@@ -3679,8 +3836,8 @@
   window.addEventListener('storage', function (e) {
     if (e.key === STORAGE_KEY) bookmarks = loadData();
     else if (e.key === GROUPS_ORDER_KEY) groupOrder = loadGroupOrder();
-    else if (e.key === TAG_COLOR_KEY) { try { tagColors = sanitizeColors(JSON.parse(e.newValue)); } catch (err) { tagColors = Object.create(null); } }
-    else if (e.key === GROUP_COLOR_KEY) { try { groupColors = sanitizeColors(JSON.parse(localStorage.getItem(GROUP_COLOR_KEY))); } catch (err) { groupColors = Object.create(null); } }
+    else if (e.key === TAG_COLOR_KEY) tagColors = loadColors(TAG_COLOR_KEY);
+    else if (e.key === GROUP_COLOR_KEY) groupColors = loadColors(GROUP_COLOR_KEY);
     else return;
     syncingFromStorage = true;
     try { render(); } finally { syncingFromStorage = false; }

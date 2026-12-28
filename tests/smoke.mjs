@@ -3,6 +3,7 @@
 import { chromium } from 'playwright';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 const URL_ = pathToFileURL(resolve('bookmarks.html')).href;
 const KEY = 'bookmarks_data';
@@ -14,6 +15,14 @@ function check(name, ok, detail) {
 const bm = (i, extra) => Object.assign({ id: 'i' + i, url: 'https://e' + i + '.example.com', title: 'T' + i, tags: [], loginId: null, loginPassword: null, memo: null, scheme: 'https', domain: 'e' + i + '.example.com', order: i }, extra);
 
 const browser = await chromium.launch();
+// テストは Google へ通信しない: どの保存領域でも、要求を控えてから止める
+const googleReqs = [];
+const launchedContext = browser.newContext.bind(browser);
+browser.newContext = async (...args) => {
+  const c = await launchedContext(...args);
+  await c.route('https://www.google.com/**', (r) => { googleReqs.push(r.request().url()); return r.abort(); });
+  return c;
+};
 const ctx = await browser.newContext();
 const page = await ctx.newPage();
 async function open(p, data) {
@@ -34,10 +43,15 @@ async function add(p, title, url) {
   await p.fill('#new-title', title);
   await p.click('#add-form button[type=submit]');
 }
+// 確認のあとの反映は非同期なので、行が n 件になるまで待つ(ならなければ、後の check が落ちる)
+const waitCards = (p, n) => p.waitForFunction((c) => document.querySelectorAll('.card--list').length === c, n, { timeout: 3000 }).catch(() => {});
 
 // 3: 削除のあとに追加した行が、末尾に入る
 await open(page, Array.from({ length: 10 }, (_, i) => bm(i)));
-for (let i = 0; i < 8; i++) await page.locator('.card--list [data-action="delete"]').first().click();
+for (let i = 0; i < 8; i++) {
+  await page.locator('.card--list [data-action="delete"]').first().click();
+  await waitCards(page, 9 - i);
+}
 await add(page, 'NEWONE');
 check('削除のあとに追加した行は末尾', JSON.stringify(await titles(page)) === JSON.stringify(['T8', 'T9', 'NEWONE']), await titles(page));
 
@@ -351,6 +365,7 @@ await open(page, [bm(0, { groupName: 'solo' }), bm(1, { groupName: 'other' })]);
 await page.click('#group-filter-btn');
 await page.click('#group-popover [data-filter-key="solo"]');
 await page.click('.card--list [data-action="delete"]');
+await waitCards(page, 1);
 check('絞り込み中のグループが消えたら、残りが出る', (await titles(page)).length === 1, await titles(page));
 
 // 最後の 1 件が別のグループへ移ると、並びから外れ、絞り込みも外れる
@@ -1136,6 +1151,7 @@ await page.click('#select-clear-btn');
 check('「選択を解除」で全部外れる', (await selCount(page)) === '0 件を選択中' && (await page.$$('.row-check:checked')).length === 0);
 await rowCheck(page, 'T0').check();
 await page.locator('.card--list', { hasText: 'T0' }).first().locator('[data-action="delete"]').click();
+await waitCards(page, 3);
 check('選んだ行を削除すると、選択からも外れ、件数が減る', (await selCount(page)) === '0 件を選択中' && (await page.$$('.card--list')).length === 3);
 await page.keyboard.press('Escape');
 check('Escape で、選択モードは終わらない', !(await page.$eval('#select-bar', (e) => e.hidden)));
@@ -1149,6 +1165,7 @@ check('0 件のときは「選択」が押せない', await page.$eval('#select-
 await open(page, [bm(0)]);
 await page.click('#select-toggle-btn');
 await page.locator('.card--list [data-action="delete"]').click();
+await waitCards(page, 0);
 check('選択モード中に全件を削除すると、選択モードが終わる', (await page.$eval('#select-bar', (e) => e.hidden)) && (await page.$eval('#select-toggle-btn', (e) => e.disabled)));
 await open(page, selData());
 await page.click('#select-toggle-btn');
@@ -1310,6 +1327,7 @@ await add(page, 'D1', 'https://dup.example.com');
 check('追加: 同じ URL(末尾の / の違いは同じ)は確認が出て、キャンセルなら保存しない', (await urls(page)).length === 1 && (await asked(page)).length === 1 && (await asked(page))[0].includes('T0') && (await page.inputValue('#new-title')) === 'D1', { u: await urls(page), a: await asked(page) });
 await answer(page, true);
 await page.click('#add-form button[type=submit]');
+await waitCards(page, 2);
 check('追加: 確認で OK なら保存する', (await urls(page)).length === 2, await urls(page));
 await open(page, [bm(0), bm(1)]);
 await answer(page, false);
@@ -1336,6 +1354,648 @@ await open(page, [bm(0, { loginId: 'u', loginPassword: 'p' })]);
 await page.click('#layout-list-btn');
 const narrow = await page.evaluate(() => ({ side: Math.round(document.querySelector('.side-col').getBoundingClientRect().width), title: Math.round(document.querySelector('.card--list .card-title').getBoundingClientRect().width) }));
 check('幅 1001px は左列が 220px で、リストのタイトルが消えない', narrow.side === 220 && narrow.title >= 60, narrow);
+
+// ===== 保存の失敗 =====
+// 保存領域を、残り1文字まで埋める
+const fillStorage = (p) => p.evaluate(() => {
+  for (let n = 1024 * 1024, i = 0; n >= 1; ) { try { localStorage.setItem('fill' + i++, 'x'.repeat(n)); } catch (e) { n = Math.floor(n / 2); } }
+});
+const qctx = await browser.newContext();
+const q = await qctx.newPage();
+// 保存領域を空にしてから開き直し、alert と confirm を記録する
+async function openFull(data, extra) {
+  await q.goto(URL_);
+  await q.evaluate((x) => { localStorage.clear(); for (const k in x) localStorage.setItem(k, JSON.stringify(x[k])); }, extra || {});
+  await open(q, data);
+  await q.evaluate(() => { window.alerts = []; window.alert = (m) => window.alerts.push(m); window.asked = []; window.confirm = (m) => { window.asked.push(m); return true; }; });
+}
+const snap = () => q.evaluate(() => ({ alerts: window.alerts, data: JSON.parse(localStorage.getItem('bookmarks_data')),
+  tagColors: localStorage.getItem('bookmarks_tag_colors'), groupColors: localStorage.getItem('bookmarks_group_colors'), order: localStorage.getItem('bookmarks_groups_order') }));
+
+await openFull([bm(0)]);
+await fillStorage(q);
+await add(q, 'NEW');
+await q.click('#add-form button[type=submit]'); // もう一度押す
+const qr = await q.evaluate(() => ({ alerts: window.alerts, asked: window.asked, cards: document.querySelectorAll('.card--list').length }));
+check('保存の失敗: 毎回知らせ、自分を登録済みと言わず、入力が残る', qr.alerts.length === 2 && qr.alerts[0].includes('保存できませんでした') && qr.alerts[0].endsWith('「エクスポート」で、保存済みの内容を退避してください。') && qr.asked.length === 0 && qr.cards === 1 && (await q.inputValue('#new-title')) === 'NEW', qr);
+
+await openFull([bm(0)]);
+await fillStorage(q);
+await q.click('#select-toggle-btn');
+await q.check('.card--list .row-check');
+await q.click('#select-tag-btn');
+await q.fill('#select-name', 'longtagname');
+await q.click('[data-select-op="add"][data-kind="tag"]');
+await q.click('#select-apply');
+let r = await snap();
+const sel = { result: await q.textContent('#select-result'), pop: await q.isVisible('#select-pop'), apply: await q.isVisible('#select-apply'), tags: r.data[0].tags };
+check('保存の失敗: 選択バーは開いたままで、成功の文言を出さない', sel.result === '' && sel.pop && sel.apply && sel.tags.length === 0, sel);
+
+await openFull([bm(0)]);
+await fillStorage(q);
+await q.click('#tag-manage-open-btn');
+await q.click('[data-manage-tab="tag"]');
+await q.fill('#bulk-new-input', 'longtagname');
+await q.click('#bulk-new-btn');
+await q.check('#bulk-list input[type=checkbox]');
+await q.click('#bulk-apply');
+r = await snap();
+const bulk = { open: await q.isVisible('#bulk-apply'), checked: await q.isChecked('#bulk-list input[type=checkbox]'), result: await q.textContent('#bulk-result'), tags: r.data[0].tags };
+check('保存の失敗: 付け外しの画面は開いたままで、成功の文言を出さない', bulk.open && bulk.checked && bulk.result === '' && bulk.tags.length === 0, bulk);
+
+// 改名: ブックマークが保存できなければ、色と並びは変えない
+for (const [tab, extra] of [['tag', { bookmarks_tag_colors: { t1: 10 } }], ['group', { bookmarks_group_colors: { g1: 10 }, bookmarks_groups_order: ['g1'] }]]) {
+  await openFull([bm(0, { tags: ['t1'], groupName: 'g1' })], extra);
+  await fillStorage(q);
+  const before = await snap();
+  await q.click('#tag-manage-open-btn');
+  await q.click('[data-manage-tab="' + tab + '"]');
+  await q.click('[data-action="edit-tag"]');
+  await q.fill('.tag-rename-input', 'longlonglongname');
+  await q.press('.tag-rename-input', 'Enter');
+  await q.click('[data-action="apply-rename"]');
+  r = await snap();
+  check('保存の失敗: ' + tab + ' の改名で、色と並びが変わらない', r.alerts.length === 1 && r.tagColors === before.tagColors && r.groupColors === before.groupColors && r.order === before.order && JSON.stringify(r.data) === JSON.stringify(before.data), r);
+  const step = { apply: await q.isVisible('[data-action="apply-rename"]') };
+  if (step.apply) {
+    step.text = await q.textContent('.tag-manage-confirm');
+    await q.click('[data-action="cancel-rename"]');
+    step.typed = await q.inputValue('.tag-rename-input');
+  }
+  check('保存の失敗: ' + tab + ' の改名で、確認の段階と入力した名前が残る', step.apply && step.text.includes('longlonglongname') && step.typed === 'longlonglongname', step);
+}
+
+await openFull([bm(0, { tags: ['t1'] })]);
+await fillStorage(q);
+await q.click('#tag-manage-open-btn');
+await q.click('[data-manage-tab="tag"]');
+await q.click('[data-action="toggle-tag-color"]');
+await q.click('[data-action="set-tag-color"][data-hue="140"]');
+r = await snap();
+const swatch = await q.getAttribute('[data-action="set-tag-color"][data-hue="140"]', 'aria-pressed');
+check('保存の失敗: 色を知らせて、保存済みの表示に戻す', r.alerts.length === 1 && swatch === 'false' && r.tagColors === null, { r, swatch });
+
+await openFull([bm(0, { url: 'about:blank#x' })]);
+await fillStorage(q);
+await q.evaluate(() => document.addEventListener('click', (e) => e.preventDefault()));
+await q.click('.card--list .card-title a');
+r = await snap();
+check('保存の失敗: サイトを開くときは知らせない', r.alerts.length === 0 && !r.data[0].opens, r);
+
+await openFull([bm(0)]);
+await fillStorage(q);
+await q.click('.card--list [data-action="edit"]');
+await q.fill('#edit-memo', 'long memo');
+await q.click('[data-edit-form] button[type=submit]');
+const editKept = (await q.isVisible('[data-edit-form]')) && (await q.inputValue('#edit-memo')) === 'long memo';
+await q.evaluate(() => { Object.keys(localStorage).filter((k) => k.startsWith('fill')).forEach((k) => localStorage.removeItem(k)); });
+await q.click('[data-edit-form] button[type=submit]');
+r = await snap();
+check('保存の失敗: 編集フォームが残り、空きができれば保存し直せる', editKept && r.alerts.length === 1 && r.data[0].memo === 'long memo', { editKept, r });
+
+await openFull([bm(0, { tags: ['t1'], groupName: 'g1' })], { bookmarks_tag_colors: { t1: 10 }, bookmarks_group_colors: { g1: 10 }, bookmarks_groups_order: ['g1'] });
+await fillStorage(q);
+const beforeImport = await snap();
+await q.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: [bm(1), bm(2), bm(3)], groupOrder: [], tagColors: {}, groupColors: {} })) });
+await q.waitForFunction(() => window.alerts.length > 0, null, { timeout: 3000 }).catch(() => {});
+r = await snap();
+check('保存の失敗: インポートは何も置き換えない', r.alerts.length === 1 && JSON.stringify(r.data) === JSON.stringify(beforeImport.data) && r.tagColors === beforeImport.tagColors && r.groupColors === beforeImport.groupColors && r.order === beforeImport.order && (await titles(q)).join() === 'T0', r);
+await qctx.close();
+
+// 壊れたデータ: 4つのキーをすべて退避する。退避できなければ保存を止める
+const RAW_KEYS = [KEY, 'bookmarks_groups_order', 'bookmarks_tag_colors', 'bookmarks_group_colors'];
+const LOCKED = '保存データを読めず、控えも作れなかったため、保存を止めています。「エクスポート」で元のデータを取り出してください。';
+// 4つのキーに値を入れた別の保存領域を開く。開くときに出た alert は loadAlerts に残る
+async function openBroken(values) {
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const loadAlerts = [];
+  p.on('dialog', (d) => { loadAlerts.push(d.message()); d.dismiss(); });
+  await p.goto(URL_);
+  await p.evaluate((v) => Object.keys(v).forEach((k) => localStorage.setItem(k, v[k])), values);
+  const reload = async () => {
+    await p.reload();
+    await p.evaluate(() => { window.asked = []; window.answer = true; window.confirm = (m) => { window.asked.push(m); return window.answer; }; window.alerts = []; window.alert = (m) => window.alerts.push(m); });
+  };
+  await reload();
+  return { c, p, reload, loadAlerts };
+}
+const readKeys = (p, suffix) => p.evaluate(([keys, s]) => Object.fromEntries(keys.map((k) => [k, localStorage.getItem(k + s)])), [RAW_KEYS, suffix || '']);
+const listText = (p) => p.textContent('#bookmark-list');
+// エクスポートして、n 回目の取り出しの確認が出るまで待つ
+async function exportAndAsk(p, n) {
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#export-btn')]);
+  await p.waitForFunction((count) => window.asked.length >= count, n || 1, { timeout: 3000 }).catch(() => {});
+  return dl;
+}
+
+{
+  const values = { [KEY]: '[null]', bookmarks_groups_order: '["g"]', bookmarks_tag_colors: '{"t":50}', bookmarks_group_colors: '{"g":60}' };
+  const { c, p, reload } = await openBroken(values);
+  await reload();
+  await reload();
+  const copies = await readKeys(p, '_broken');
+  const text = await listText(p);
+  check('退避: 色と並びも退避され、開き直しても上書きされない', JSON.stringify(copies) === JSON.stringify(values) && text.includes('保存データを読めませんでした'), { copies, text });
+  await c.close();
+}
+
+const huge = JSON.stringify([bm(0, { memo: 'x'.repeat(3000000) }), null]);
+const hugeValues = { [KEY]: huge, bookmarks_groups_order: '["g"]', bookmarks_tag_colors: '{"t":50}', bookmarks_group_colors: '{"g":60}' };
+const same = (now) => Object.keys(hugeValues).every((k) => now[k] === hugeValues[k]);
+{
+  const { c, p, reload, loadAlerts } = await openBroken(hugeValues);
+  await reload(); // 1回目で色と並びの控えだけが残っても、退避できたことにはしない
+  const opened = { same: same(await readKeys(p)), alerts: loadAlerts.length, locked: (await listText(p)).includes(LOCKED) };
+  await add(p, 'NEW');
+  const alerts = await p.evaluate(() => window.alerts);
+  const kept = same(await readKeys(p));
+  check('退避できない: 保存を止め、原本が残る', opened.same && opened.alerts === 0 && opened.locked && kept && alerts.length === 1 && alerts[0] === LOCKED, { opened, kept, alerts });
+
+  const dl = await exportAndAsk(p);
+  const rescued = JSON.parse(readFileSync(await dl.path(), 'utf-8'));
+  const after = await listText(p);
+  await p.click('#add-form button[type=submit]', { timeout: 3000 }).catch(() => {}); // 保存に失敗した追加フォームが開いたままなので、もう一度押す
+  const titlesStored = await p.evaluate((k) => { try { return JSON.parse(localStorage.getItem(k)).map((b) => b.title); } catch (e) { return String(e); } }, KEY);
+  check('退避できない: エクスポートで原本を取り出すと、保存できるようになる', /^bookmarks-broken-\d{4}-\d{2}-\d{2}\.json$/.test(dl.suggestedFilename()) && same(rescued) && !after.includes(LOCKED) && JSON.stringify(titlesStored) === '["NEW"]', { name: dl.suggestedFilename(), same: same(rescued), titlesStored });
+  await c.close();
+}
+{
+  const { c, p } = await openBroken(hugeValues);
+  await exportAndAsk(p);
+  await p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: [bm(1)] })) });
+  await p.waitForFunction(() => document.querySelectorAll('.card--list').length === 1, null, { timeout: 3000 }).catch(() => {});
+  const stored = await p.evaluate((k) => localStorage.getItem(k), KEY);
+  check('退避できない: 取り出したあとなら、インポートで復旧できる', stored.length < 1000 && JSON.parse(stored).map((b) => b.title).join() === 'T1', stored.slice(0, 100));
+  await c.close();
+}
+
+{
+  const { c, p } = await openBroken(hugeValues);
+  await p.evaluate(() => { window.answer = false; });
+  await exportAndAsk(p);
+  await add(p, 'NEW');
+  const kept = same(await readKeys(p));
+  await exportAndAsk(p, 2);
+  const r = await p.evaluate(() => ({ asked: window.asked, alerts: window.alerts }));
+  const ask = '元のデータのファイルを保存できましたか? OK を押すと、ブックマークの保存を再開します。';
+  check('取り出しの確認でキャンセルなら、保存は止まったままで原本が残る', kept && r.asked.length === 2 && r.asked[0] === ask && r.alerts.length === 1 && r.alerts[0] === LOCKED && (await listText(p)).includes(LOCKED), { kept, r });
+  await c.close();
+}
+{
+  const { c, p } = await openBroken({ [KEY]: '[null]' });
+  await add(p, 'X');
+  await p.click('.card--list [data-action="delete"]');
+  await waitCards(p, 0);
+  const text = await listText(p);
+  check('退避したあとに保存できたら、全件を消しても「読めませんでした」は出ない', text.includes('ブックマークがありません') && !text.includes('読めませんでした'), text);
+  await c.close();
+}
+
+// ===== 確認の表示中の、別タブの保存 =====
+// p の confirm は本物を使う。other は、確認を出さずに操作できる別のタブ
+async function openTwo(data) {
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, data);
+  await p.reload();
+  const other = await c.newPage();
+  await open(other);
+  const errs = [];
+  p.on('pageerror', (e) => errs.push(String(e)));
+  return { c, p, other, errs };
+}
+const storedTitles = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).map((b) => b.title));
+// p のダイアログが出ている間に meanwhile を済ませ、OK を押す
+async function raceOnConfirm(p, meanwhile, act) {
+  const done = new Promise((r) => {
+    p.once('dialog', async (d) => { await meanwhile(); await d.accept(); r(true); });
+    setTimeout(() => r(false), 10000); // ダイアログが出なければ、待ち続けずに check を落とす
+  });
+  await act();
+  if (!(await done)) return 'ダイアログが出ない';
+  await p.waitForTimeout(200);
+  return storedTitles(p);
+}
+const delT0 = (p) => p.click('.card--list[data-card-id="i0"] [data-action="delete"]');
+
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1)]);
+  const t = await raceOnConfirm(p, () => add(other, 'B'), () => delT0(p));
+  check('確認の表示中: 削除しても、別タブが追加した件は残る', JSON.stringify(t) === '["T1","B"]', t);
+  await c.close();
+}
+{
+  const { c, p, other } = await openTwo([bm(0)]);
+  const t = await raceOnConfirm(p, () => add(other, 'B'), () => add(p, 'A', 'https://e0.example.com'));
+  const orders = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).map((b) => b.order));
+  check('確認の表示中: 同じ URL を追加しても、別タブが追加した件は残り、末尾に入る', JSON.stringify(t) === '["T0","B","A"]' && JSON.stringify(orders) === '[0,1,2]', { t, orders });
+  await c.close();
+}
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1)]);
+  await p.click('.card--list[data-card-id="i1"] [data-action="edit"]');
+  await p.fill('#edit-url', 'https://e0.example.com');
+  await p.fill('#edit-memo', 'm');
+  await p.fill('#edit-tag-text', 'typed'); // 未確定のまま
+  const t = await raceOnConfirm(p, () => add(other, 'B'), () => p.click('[data-edit-form] button[type=submit]'));
+  const t1 = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).find((b) => b.id === 'i1'));
+  check('確認の表示中: 同じ URL へ編集しても、別タブが追加した件は残る', t.length === 3 && t1.url === 'https://e0.example.com' && t1.memo === 'm' && t1.tags.join() === 'typed' && (await p.$('[data-edit-form]')) === null, { t, t1 });
+  await c.close();
+}
+{
+  const { c, p, other, errs } = await openTwo([bm(0), bm(1)]);
+  const t = await raceOnConfirm(p, async () => { await delT0(other); await other.waitForFunction(() => document.querySelectorAll('.card--list').length === 1); }, () => delT0(p));
+  check('確認の表示中: 別タブが同じ件を削除していても、ほかの件は消えない', JSON.stringify(t) === '["T1"]' && errs.length === 0, { t, errs });
+  await c.close();
+}
+{
+  const { c, p, other, errs } = await openTwo([bm(0), bm(1)]);
+  await p.click('.card--list[data-card-id="i1"] [data-action="edit"]');
+  await p.fill('#edit-url', 'https://e0.example.com');
+  const msgs = [];
+  p.on('dialog', async (d) => {
+    msgs.push(d.message());
+    if (msgs.length === 1) { await other.click('.card--list[data-card-id="i1"] [data-action="delete"]'); await other.waitForFunction(() => document.querySelectorAll('.card--list').length === 1); }
+    await d.accept();
+  });
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(500);
+  const t = await storedTitles(p);
+  check('確認の表示中: 編集する件を別タブが削除したら、知らせて保存しない', JSON.stringify(t) === '["T0"]' && msgs[1] === 'このブックマークは、別のタブで削除されたため、保存できませんでした。' && (await p.$('[data-edit-form]')) === null && errs.length === 0, { t, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other } = await openTwo([bm(0)]);
+  const msgs = [];
+  p.on('dialog', async (d) => {
+    msgs.push(d.message());
+    if (msgs.length === 1) { await add(other, 'B'); await d.accept(); } else await d.dismiss();
+  });
+  await p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: [bm(5)] })) });
+  await p.waitForTimeout(500);
+  const t = await storedTitles(p);
+  check('確認の表示中: インポートは新しい件数で聞き直し、キャンセルなら何も変えない', msgs.length === 2 && msgs[0].startsWith('現在のブックマーク') && msgs[1].startsWith('別のタブで内容が変わったため、もう一度確認します。現在のブックマーク') && msgs[1].includes('(2 件)') && JSON.stringify(t) === '["T0","B"]', { msgs, t });
+  await c.close();
+}
+
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1, { tags: ['old'], groupName: 'a' }), bm(2, { groupName: 'b' })]);
+  // このタブにも、変更前の色と並びを持たせる(無いと、古い値の書き戻しが起きない)
+  await p.evaluate(() => {
+    localStorage.setItem('bookmarks_tag_colors', '{"old":10}');
+    localStorage.setItem('bookmarks_group_colors', '{"a":20,"b":30}');
+    localStorage.setItem('bookmarks_groups_order', '["a","b"]');
+  });
+  await p.reload();
+  // 別のタブで、タグとグループの改名・色・並びの変更を保存した状態にする
+  const changed = { bookmarks_tag_colors: { new: 100 }, bookmarks_group_colors: { c: 200, b: 300 }, bookmarks_groups_order: ['b', 'c'] };
+  await raceOnConfirm(p, () => other.evaluate((x) => {
+    const data = JSON.parse(localStorage.getItem('bookmarks_data'));
+    data[1].tags = ['new'];
+    data[1].groupName = 'c';
+    localStorage.setItem('bookmarks_data', JSON.stringify(data));
+    for (const k in x) localStorage.setItem(k, JSON.stringify(x[k]));
+  }, changed), () => delT0(p));
+  const now = await p.evaluate((keys) => Object.fromEntries(keys.map((k) => [k, JSON.parse(localStorage.getItem(k))])), Object.keys(changed));
+  const data = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).map((b) => [b.title, b.tags.join(), b.groupName]));
+  check('確認の表示中: 別タブが変えた名前・色・並びが残る', JSON.stringify(now) === JSON.stringify(changed) && JSON.stringify(data) === '[["T1","new","c"],["T2","","b"]]', { now, data });
+  await c.close();
+}
+
+// ===== 編集は、変えた項目だけ保存する =====
+const storedOne = (p, id) => p.evaluate((i) => JSON.parse(localStorage.getItem('bookmarks_data')).find((b) => b.id === i), id);
+const editRow = (p, id) => p.click('.card--list[data-card-id="' + id + '"] [data-action="edit"]');
+const submitEdit = (p) => p.click('[data-edit-form] button[type=submit]');
+const saveField = async (p, id, sel, value) => { await editRow(p, id); await p.fill(sel, value); await submitEdit(p); };
+const manageTag = async (p, tab, act) => {
+  await openManage(p, tab);
+  if (act === 'rename') await renameGroupTo(p, 'old', 'new');
+  else {
+    await p.click('#tag-manage-list [data-action="delete-tag"][data-tag="old"]');
+    await p.click('[data-action="confirm-delete-tag"]');
+  }
+  await p.click('#tag-manage-close-btn');
+};
+
+{
+  const { c, p, other } = await openTwo([bm(0)]);
+  await editRow(p, 'i0');
+  await p.fill('#edit-title', 'A');
+  await saveField(other, 'i0', '#edit-login-password', 'dummy');
+  await p.waitForTimeout(200);
+  await submitEdit(p);
+  const b = await storedOne(p, 'i0');
+  check('2つのタブの編集: 別の項目なら両方残る', b.title === 'A' && b.loginPassword === 'dummy', b);
+  await c.close();
+}
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1)]);
+  await editRow(p, 'i1');
+  await p.fill('#edit-url', 'https://e0.example.com');
+  await raceOnConfirm(p, () => saveField(other, 'i1', '#edit-login-password', 'dummy'), () => submitEdit(p));
+  const b = await storedOne(p, 'i1');
+  check('2つのタブの編集: 確認の表示中に別の項目が保存されても、両方残る', b.url === 'https://e0.example.com' && b.domain === 'e0.example.com' && b.loginPassword === 'dummy', b);
+  await c.close();
+}
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1)]);
+  await editRow(p, 'i1');
+  await p.fill('#edit-memo', 'm');
+  await saveField(other, 'i1', '#edit-url', 'https://e0.example.com');
+  await p.waitForTimeout(200);
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.accept(); });
+  await submitEdit(p);
+  await p.waitForTimeout(200);
+  const b = await storedOne(p, 'i1');
+  check('URL を変えていない編集は、別タブが変えた URL を戻さず、重複の確認も出さない', b.url === 'https://e0.example.com' && b.domain === 'e0.example.com' && b.memo === 'm' && msgs.length === 0, { b, msgs });
+  await c.close();
+}
+for (const [tab, act] of [['tag', 'rename'], ['tag', 'delete'], ['group', 'rename'], ['group', 'delete']]) {
+  await open(page, [bm(0, { tags: ['old'], groupName: 'old' })]);
+  await editRow(page, 'i0');
+  await page.fill('#edit-memo', 'm');
+  await manageTag(page, tab, act);
+  await submitEdit(page);
+  const b = await storedOne(page, 'i0');
+  const got = tab === 'tag' ? b.tags.join() : b.groupName;
+  check('編集中の改名・削除が、編集の保存で戻らない(' + tab + ' ' + act + ')', got === (act === 'rename' ? 'new' : '') && b.memo === 'm', b);
+}
+{
+  const { c, p, other } = await openTwo([bm(0, { tags: ['old'] })]);
+  await editRow(p, 'i0');
+  await p.fill('#edit-memo', 'm');
+  await saveField(other, 'i0', '#edit-login-id', 'bob');
+  await p.waitForTimeout(200);
+  await manageTag(p, 'tag', 'rename');
+  await submitEdit(p);
+  const b = await storedOne(p, 'i0');
+  check('編集中に別タブが変え、改名もする', b.loginId === 'bob' && b.tags.join() === 'new' && b.memo === 'm', b);
+  await c.close();
+}
+for (const [tab, act] of [['group', 'rename'], ['group', 'delete']]) {
+  await open(page, [bm(0, { groupName: 'old' })]);
+  await page.click('#toggle-add-btn');
+  await page.fill('#new-group-text', ' OLD ');
+  await manageTag(page, tab, act);
+  const v = await page.$eval('#new-group-text', (e) => e.value);
+  check('追加フォームのグループ欄も、改名・削除に追従する(' + act + ')', v === (act === 'rename' ? 'new' : ''), v);
+}
+
+// 5: URL を 1 文字ずつ打っても、タイトルの自動入力が最後の URL に追従する
+async function typeUrl(url, title) {
+  await open(page, []);
+  await page.click('#toggle-add-btn');
+  if (title) await page.fill('#new-title', title);
+  await page.locator('#new-url').pressSequentially(url);
+  return page.inputValue('#new-title');
+}
+for (const [url, title, want] of [
+  ['https://example.com/a', '', 'example.com'],
+  ['\\\\srv\\share\\docs', '', 'docs'],
+  ['https://example.com/a', '自分で入れた', '自分で入れた'],
+]) {
+  const v = await typeUrl(url, title);
+  check('URL の手入力のタイトル(' + url + (title ? '、入力済み' : '') + ')', v === want, v);
+}
+{
+  await typeUrl('https://example.com');
+  await page.fill('#new-url', 'https://');
+  const v = await page.inputValue('#new-title');
+  check('URL が一時的に不正な間は、タイトルを変えない', v === 'example.com', v);
+  // 送信してリセットしたあとも自動入力が働く
+  await page.fill('#new-url', 'https://example.com');
+  await page.click('#add-form button[type=submit]');
+  await page.click('#toggle-add-btn');
+  await page.locator('#new-url').pressSequentially('https://next.example.com');
+  const v2 = await page.inputValue('#new-title');
+  check('追加のあとの次の入力でも、タイトルが自動で入る', v2 === 'next.example.com', v2);
+  // 自動値と同じ題名を貼っても、そのあとの URL の直しで上書きしない
+  await page.$eval('#new-url', (e) => {
+    const d = new DataTransfer();
+    d.setData('text', 'next.example.com\nhttps://p.example.com');
+    e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+  });
+  await page.locator('#new-url').pressSequentially('/x');
+  const v3 = await page.inputValue('#new-title');
+  check('貼り付けで入ったタイトルは、URL を直しても変わらない', v3 === 'next.example.com', v3);
+}
+
+// 6: 一覧のブックマークは、キーボードで開く・コピー・編集・削除できる
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0, { loginId: 'u', loginPassword: 'p' })]);
+  await p.focus('#layout-list-btn');
+  const seen = [];
+  for (let i = 0; i < 5; i++) {
+    await p.keyboard.press('Tab');
+    seen.push(await p.evaluate(() => {
+      const e = document.activeElement;
+      return e.matches('.card--list .card-title a') ? 'title' : e.closest('.card--list') ? e.getAttribute('data-action') : e.id || e.tagName;
+    }));
+  }
+  check('Tab で、カードのタイトルと操作ボタンに届く', seen.join() === 'title,copy-login-id,copy-login-password,edit,delete', seen);
+  await p.focus('.card--list [data-action="edit"]');
+  await p.keyboard.press('Enter');
+  const id = await p.evaluate(() => document.activeElement.id);
+  check('Enter で編集を開くと、URL 欄にフォーカスが移る', id === 'edit-url', id);
+  await c.close();
+}
+
+// ===== 削除・インポート・パスワード・外部送信 =====
+const rawAll = (p) => p.evaluate((keys) => keys.map((k) => localStorage.getItem(k)), RAW_KEYS);
+// 確認が出たあと、反映が走るとすれば走り終わるまで待つ(反映は setTimeout(50) のあと。それより十分長く待つ)
+const settle = async (p) => {
+  await p.waitForFunction(() => window.asked.length > 0, null, { timeout: 3000 }).catch(() => {});
+  await p.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+};
+const pickFile = (p, obj) => p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(obj)) });
+
+await open(page, [bm(0), bm(1)]);
+await answer(page, false);
+{
+  const before = await rawAll(page);
+  await page.click('.card--list[data-card-id="i0"] [data-action="delete"]');
+  await settle(page);
+  check('削除: キャンセルなら消えない', (await asked(page)).length === 1 && JSON.stringify(await rawAll(page)) === JSON.stringify(before) && (await titles(page)).join() === 'T0,T1', { a: await asked(page), t: await titles(page) });
+  await answer(page, false);
+  await pickFile(page, { version: 4, bookmarks: [bm(5, { groupName: 'n' })], groupOrder: ['n'], tagColors: { n: 1 }, groupColors: { n: 2 } });
+  await settle(page);
+  check('インポート: キャンセルなら変わらない', (await asked(page)).length === 1 && JSON.stringify(await rawAll(page)) === JSON.stringify(before) && (await titles(page)).join() === 'T0,T1', { a: await asked(page), t: await titles(page) });
+}
+
+await open(page, [bm(0)]);
+await answer(page, true);
+await pickFile(page, { version: 4, bookmarks: [bm(1, { url: 'javascript:alert(1)' }), bm(2), bm(3, { url: 'data:text/html,x' })] });
+await page.waitForFunction(() => document.querySelector('#bookmark-list').textContent.includes('T2'), null, { timeout: 3000 }).catch(() => {});
+{
+  const a = await asked(page);
+  const u = await urls(page);
+  check('インポート: javascript: と data: を除外し、件数を確認に出す', a.length === 1 && a[0].includes('2 件は除外') && JSON.stringify(u) === '["https://e2.example.com"]', { a, u });
+}
+
+{
+  const X = '<img src=x onerror="window.xss=1">';
+  const data = [0, 1].map((i) => bm(i, {
+    title: X + i, tags: [X, 'plain' + i], groupName: i ? 'other' : X, memo: X + ' memo' + i,
+    loginId: 'user' + i, loginPassword: 'pass' + i, opens: [Date.now() - 1000 * (i + 1)],
+  }));
+  const extra = { bookmarks_tag_colors: { plain0: 10, plain1: 20 }, bookmarks_group_colors: { other: 30 }, bookmarks_groups_order: ['other', X.toLowerCase()] };
+  // id と order を除き、キーの順をそろえて比べる
+  const shape = async () => ({
+    data: (await storedJson(page, KEY) || []).map((b) => Object.fromEntries(Object.keys(b).filter((k) => k !== 'id' && k !== 'order').sort().map((k) => [k, b[k]]))),
+    extra: await Promise.all(Object.keys(extra).map((k) => storedJson(page, k))),
+  });
+  const shownMemos = []; // 詳細パネルに出たメモ(出ていなければ、下の実行の有無は確かめたことにならない)
+  const xssAfterViewing = async () => {
+    for (const card of await page.locator('.card--list').all()) {
+      await card.click({ position: { x: 6, y: 6 } });
+      const det = await page.$eval('#detail', (e) => e.textContent);
+      shownMemos.push([0, 1].find((i) => det.includes(X + ' memo' + i)));
+    }
+    await page.waitForTimeout(300); // img の読み込み失敗(onerror)が起きる時間
+    return page.evaluate(() => window.xss);
+  };
+  await open(page, data);
+  await page.evaluate((x) => { for (const k in x) localStorage.setItem(k, JSON.stringify(x[k])); }, extra);
+  await page.reload();
+  const x1 = await xssAfterViewing();
+  const before = await shape();
+  const [file] = await Promise.all([page.waitForEvent('download'), page.click('#export-btn')]);
+  const json = JSON.parse(readFileSync(await file.path(), 'utf8'));
+  await page.evaluate(() => localStorage.clear());
+  await open(page);
+  await pickFile(page, json);
+  await waitCards(page, 2);
+  const after = await shape();
+  const x2 = await xssAfterViewing();
+  check('入出力の往復: id と order 以外が一致する', before.data.length === 2 && JSON.stringify(after) === JSON.stringify(before), { before, after });
+  check('入出力の往復: HTML を含む文字は実行されない', x1 === undefined && x2 === undefined && shownMemos.slice().sort().join() === '0,0,1,1', { x1, x2, shownMemos });
+  await page.evaluate(() => localStorage.clear());
+}
+
+// ボタンを押して、クリップボードが want になるまで少し待ち、中身を返す
+const clipAfterClick = async (selector, want) => {
+  await page.evaluate(() => navigator.clipboard.writeText('-'));
+  await page.click(selector, { timeout: 3000 }).catch(() => {}); // ボタンが無ければ、後の check が落ちる
+  let v;
+  for (let i = 0; i < 30; i++) {
+    v = await page.evaluate(() => navigator.clipboard.readText());
+    if (v === want) break;
+    await page.waitForTimeout(50);
+  }
+  return v;
+};
+await page.bringToFront();
+await open(page, [bm(0, { loginId: 'the-id', loginPassword: 'the-password' })]);
+await page.click('.card--list [data-action="edit"]');
+await page.fill('#edit-memo', 'm');
+await page.click('[data-edit-form] button[type=submit]');
+{
+  const b = (await storedJson(page, KEY))[0];
+  const id = await clipAfterClick('.card--list [data-action="copy-login-id"]', 'the-id');
+  const pw = await clipAfterClick('.card--list [data-action="copy-login-password"]', 'the-password');
+  check('編集の保存でパスワードが残り、コピーの内容も正しい', b.memo === 'm' && b.loginPassword === 'the-password' && id === 'the-id' && pw === 'the-password', { b, id, pw });
+}
+
+await open(page, [bm(0, { tags: ['old', 'keep'] })]);
+await manageTag(page, 'tag', 'delete');
+await page.reload();
+{
+  const tags = (await storedJson(page, KEY))[0].tags;
+  const shown = await page.$$eval('.card--list .row-tag:not(.row-tag-more)', (els) => els.map((e) => e.textContent));
+  check('タグの削除が、開き直しても残る', tags.join() === 'keep' && shown.join() === 'keep', { tags, shown });
+}
+
+await open(page, [bm(0)]);
+await page.evaluate(() => document.addEventListener('click', (e) => e.preventDefault())); // 実際には開かない
+await page.click('.card--list .card-title a');
+{
+  const opens = (await storedJson(page, KEY))[0].opens;
+  check('開いた記録が保存される', Array.isArray(opens) && opens.length === 1, opens);
+}
+
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const from = googleReqs.length;
+  const hosts = ['a.internal', 'a.local', '192.168.0.1', 'nas'];
+  await open(p, hosts.map((h, i) => bm(i, { url: 'http://' + h + '/', scheme: 'http', domain: h })));
+  await p.click('.card--list', { position: { x: 6, y: 6 } });
+  await p.waitForTimeout(300);
+  const internal = googleReqs.slice(from);
+  await add(p, 'Ex', 'https://example.com');
+  for (let i = 0; i < 60 && googleReqs.length === from; i++) await p.waitForTimeout(50);
+  await p.waitForTimeout(200);
+  const domains = [...new Set(googleReqs.slice(from).map((u) => new URL(u).searchParams.get('domain')))];
+  check('ファビコン: 社内向けのホストは送らない', internal.length === 0 && domains.join() === 'example.com', { internal, domains });
+  await c.close();
+}
+
+{
+  const { c, p, other } = await openTwo([bm(0, { tags: ['old'], groupName: 'old' }), bm(1)]);
+  await editRow(p, 'i0');
+  await p.fill('#edit-memo', 'm');
+  await other.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem('bookmarks_data'));
+    data[0].tags = ['new'];
+    data[0].groupName = 'new';
+    data[1].title = 'seen';
+    localStorage.setItem('bookmarks_data', JSON.stringify(data));
+  });
+  // このタブが取り込んで描き直したのを確かめてから、保存する
+  const arrived = await p.waitForFunction(() => document.querySelector('#bookmark-list').textContent.includes('seen'), null, { timeout: 3000 }).then(() => true, () => false);
+  await submitEdit(p);
+  const b = await storedOne(p, 'i0');
+  check('別タブが変えたタグとグループは、メモだけの編集で戻らない', arrived && b.memo === 'm' && b.tags.join() === 'new' && b.groupName === 'new', { arrived, b });
+  await c.close();
+}
+
+// 別タブが続けて保存すると、変更は 1 件ずつ届く。最初の 1 件だけを読んで上書きしない
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1)]);
+  const t = await raceOnConfirm(p, async () => { await add(other, 'B'); await add(other, 'C'); }, () => delT0(p));
+  check('確認の表示中: 別タブが 2 回追加しても、両方残る', JSON.stringify(t) === '["T1","B","C"]', t);
+  await c.close();
+}
+{
+  const { c, p, other } = await openTwo([bm(0), bm(1, { tags: ['old'] })]);
+  await p.evaluate(() => localStorage.setItem('bookmarks_tag_colors', '{"old":10}'));
+  await p.reload();
+  await open(other);
+  // タグの改名は、本体と色の 2 回書く
+  await raceOnConfirm(p, () => manageTag(other, 'tag', 'rename'), () => delT0(p));
+  const tags = (await storedOne(p, 'i1')).tags;
+  const colors = await storedJson(p, 'bookmarks_tag_colors');
+  check('確認の表示中: 別タブが色つきタグを改名しても、新しい名前と色が残る', tags.join() === 'new' && JSON.stringify(colors) === '{"new":10}', { tags, colors });
+  await c.close();
+}
+
+// 遅れて届いた storage イベントの古い値で、色を戻さない
+{
+  const { c, p, other } = await openTwo([bm(0, { tags: ['n'] }), bm(1, { tags: ['t'] })]);
+  await p.evaluate(() => localStorage.setItem('bookmarks_tag_colors', '{"n":1,"t":2}'));
+  await p.reload();
+  await open(other);
+  let stale;
+  await raceOnConfirm(p, async () => {
+    await openManage(other, 'tag');
+    await other.click(colorBtn('t'));
+    await slide(other, 200);
+    stale = await other.evaluate(() => localStorage.getItem('bookmarks_tag_colors'));
+  }, () => pickFile(p, { version: 4, bookmarks: [bm(0, { tags: ['n'] }), bm(1, { tags: ['t'] })], tagColors: { n: 10, t: 20 } }));
+  // 別タブの保存の知らせが、インポートのあとに届いた形にする
+  await p.evaluate((v) => window.dispatchEvent(new StorageEvent('storage', { key: 'bookmarks_tag_colors', newValue: v })), stale);
+  await openManage(p, 'tag');
+  const shown = [await styleH(p, colorBtn('n')), await styleH(p, colorBtn('t'))];
+  await p.click(colorBtn('t'));
+  await slide(p, 30);
+  const saved = await storedJson(p, 'bookmarks_tag_colors');
+  check('インポート後に遅れて届いた古い色で、画面も保存も戻らない', JSON.parse(stale).t === 200 && shown.join() === '10,20' && JSON.stringify(saved) === '{"n":10,"t":30}', { stale, shown, saved });
+  await c.close();
+}
 
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
