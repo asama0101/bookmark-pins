@@ -839,8 +839,10 @@
   #bookmark-list.list-mode .seal img, #bookmark-list.list-mode .seal svg { width: 18px; height: 18px; }
   #bookmark-list.list-mode .card--list .card-title { grid-column: 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* タイトル欄は省略のためにはみ出しを隠すので、リンクのフォーカス枠は欄の外側に出す */
-  #bookmark-list.list-mode .card-title:has(a:focus-visible) { outline: 3px solid var(--amber); outline-offset: 3px; }
-  #bookmark-list.list-mode .card-title a:focus-visible { outline: none; }
+  @supports selector(:has(a)) {
+    #bookmark-list.list-mode .card-title:has(a:focus-visible) { outline: 3px solid var(--amber); outline-offset: 3px; }
+    #bookmark-list.list-mode .card-title a:focus-visible { outline: none; }
+  }
   #bookmark-list.list-mode .row-memo-preview { grid-column: 4; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #bookmark-list.list-mode .row-tags { grid-column: 5; min-width: 0; }
   #bookmark-list.list-mode .row-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1347,7 +1349,7 @@
       if (key === STORAGE_KEY) loadError = null; // 保存し直せたので、「読めませんでした」は出さない
       return true;
     } catch (e) {
-      if (!quiet) alert('保存できませんでした。ブラウザの保存領域がいっぱいの可能性があります。「エクスポート」で退避してください。');
+      if (!quiet) alert('保存できませんでした。ブラウザの保存領域がいっぱいの可能性があります。「エクスポート」で、保存済みの内容を退避してください。');
       return false;
     }
   }
@@ -3698,12 +3700,12 @@
       unifyGroupNames(sanitized);
       var skipped = list.length - sanitized.length;
       // 確認の表示中に別のタブが保存していたら、新しい件数で聞き直す
-      function ask() {
+      function ask(again) {
         var shown = localStorage.getItem(STORAGE_KEY);
-        var message = '現在のブックマーク(' + bookmarks.length + ' 件)を、インポートするデータ(' + sanitized.length + ' 件' +
+        var message = (again ? '別のタブで内容が変わったため、もう一度確認します。' : '') + '現在のブックマーク(' + bookmarks.length + ' 件)を、インポートするデータ(' + sanitized.length + ' 件' +
           (skipped ? '、URL不正のため ' + skipped + ' 件は除外' : '') + ')で置き換えます。よろしいですか?';
         afterConfirm(message, function () {
-          if (localStorage.getItem(STORAGE_KEY) !== shown) { ask(); return; }
+          if (localStorage.getItem(STORAGE_KEY) !== shown) { ask(true); return; }
           bookmarks = sanitized;
           if (!saveData(bookmarks)) return;
           groupOrder = importedGroupOrder;
@@ -3834,8 +3836,8 @@
   window.addEventListener('storage', function (e) {
     if (e.key === STORAGE_KEY) bookmarks = loadData();
     else if (e.key === GROUPS_ORDER_KEY) groupOrder = loadGroupOrder();
-    else if (e.key === TAG_COLOR_KEY) { try { tagColors = sanitizeColors(JSON.parse(e.newValue)); } catch (err) { tagColors = Object.create(null); } }
-    else if (e.key === GROUP_COLOR_KEY) { try { groupColors = sanitizeColors(JSON.parse(localStorage.getItem(GROUP_COLOR_KEY))); } catch (err) { groupColors = Object.create(null); } }
+    else if (e.key === TAG_COLOR_KEY) tagColors = loadColors(TAG_COLOR_KEY);
+    else if (e.key === GROUP_COLOR_KEY) groupColors = loadColors(GROUP_COLOR_KEY);
     else return;
     syncingFromStorage = true;
     try { render(); } finally { syncingFromStorage = false; }

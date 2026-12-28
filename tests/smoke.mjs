@@ -1377,7 +1377,7 @@ await fillStorage(q);
 await add(q, 'NEW');
 await q.click('#add-form button[type=submit]'); // もう一度押す
 const qr = await q.evaluate(() => ({ alerts: window.alerts, asked: window.asked, cards: document.querySelectorAll('.card--list').length }));
-check('保存の失敗: 毎回知らせ、自分を登録済みと言わず、入力が残る', qr.alerts.length === 2 && qr.alerts[0].includes('保存できませんでした') && qr.asked.length === 0 && qr.cards === 1 && (await q.inputValue('#new-title')) === 'NEW', qr);
+check('保存の失敗: 毎回知らせ、自分を登録済みと言わず、入力が残る', qr.alerts.length === 2 && qr.alerts[0].includes('保存できませんでした') && qr.alerts[0].endsWith('「エクスポート」で、保存済みの内容を退避してください。') && qr.asked.length === 0 && qr.cards === 1 && (await q.inputValue('#new-title')) === 'NEW', qr);
 
 await openFull([bm(0)]);
 await fillStorage(q);
@@ -1635,7 +1635,7 @@ const delT0 = (p) => p.click('.card--list[data-card-id="i0"] [data-action="delet
   await p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: [bm(5)] })) });
   await p.waitForTimeout(500);
   const t = await storedTitles(p);
-  check('確認の表示中: インポートは新しい件数で聞き直し、キャンセルなら何も変えない', msgs.length === 2 && msgs[1].includes('(2 件)') && JSON.stringify(t) === '["T0","B"]', { msgs, t });
+  check('確認の表示中: インポートは新しい件数で聞き直し、キャンセルなら何も変えない', msgs.length === 2 && msgs[0].startsWith('現在のブックマーク') && msgs[1].startsWith('別のタブで内容が変わったため、もう一度確認します。現在のブックマーク') && msgs[1].includes('(2 件)') && JSON.stringify(t) === '["T0","B"]', { msgs, t });
   await c.close();
 }
 
@@ -1965,6 +1965,30 @@ await page.click('.card--list .card-title a');
   const tags = (await storedOne(p, 'i1')).tags;
   const colors = await storedJson(p, 'bookmarks_tag_colors');
   check('確認の表示中: 別タブが色つきタグを改名しても、新しい名前と色が残る', tags.join() === 'new' && JSON.stringify(colors) === '{"new":10}', { tags, colors });
+  await c.close();
+}
+
+// 遅れて届いた storage イベントの古い値で、色を戻さない
+{
+  const { c, p, other } = await openTwo([bm(0, { tags: ['n'] }), bm(1, { tags: ['t'] })]);
+  await p.evaluate(() => localStorage.setItem('bookmarks_tag_colors', '{"n":1,"t":2}'));
+  await p.reload();
+  await open(other);
+  let stale;
+  await raceOnConfirm(p, async () => {
+    await openManage(other, 'tag');
+    await other.click(colorBtn('t'));
+    await slide(other, 200);
+    stale = await other.evaluate(() => localStorage.getItem('bookmarks_tag_colors'));
+  }, () => pickFile(p, { version: 4, bookmarks: [bm(0, { tags: ['n'] }), bm(1, { tags: ['t'] })], tagColors: { n: 10, t: 20 } }));
+  // 別タブの保存の知らせが、インポートのあとに届いた形にする
+  await p.evaluate((v) => window.dispatchEvent(new StorageEvent('storage', { key: 'bookmarks_tag_colors', newValue: v })), stale);
+  await openManage(p, 'tag');
+  const shown = [await styleH(p, colorBtn('n')), await styleH(p, colorBtn('t'))];
+  await p.click(colorBtn('t'));
+  await slide(p, 30);
+  const saved = await storedJson(p, 'bookmarks_tag_colors');
+  check('インポート後に遅れて届いた古い色で、画面も保存も戻らない', JSON.parse(stale).t === 200 && shown.join() === '10,20' && JSON.stringify(saved) === '{"n":10,"t":30}', { stale, shown, saved });
   await c.close();
 }
 
