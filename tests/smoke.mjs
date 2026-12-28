@@ -1735,6 +1735,45 @@ for (const [tab, act] of [['group', 'rename'], ['group', 'delete']]) {
   check('追加フォームのグループ欄も、改名・削除に追従する(' + act + ')', v === (act === 'rename' ? 'new' : ''), v);
 }
 
+// 5: URL を 1 文字ずつ打っても、タイトルの自動入力が最後の URL に追従する
+async function typeUrl(url, title) {
+  await open(page, []);
+  await page.click('#toggle-add-btn');
+  if (title) await page.fill('#new-title', title);
+  await page.locator('#new-url').pressSequentially(url);
+  return page.inputValue('#new-title');
+}
+for (const [url, title, want] of [
+  ['https://example.com/a', '', 'example.com'],
+  ['\\\\srv\\share\\docs', '', 'docs'],
+  ['https://example.com/a', '自分で入れた', '自分で入れた'],
+]) {
+  const v = await typeUrl(url, title);
+  check('URL の手入力のタイトル(' + url + (title ? '、入力済み' : '') + ')', v === want, v);
+}
+{
+  await typeUrl('https://example.com');
+  await page.fill('#new-url', 'https://');
+  const v = await page.inputValue('#new-title');
+  check('URL が一時的に不正な間は、タイトルを変えない', v === 'example.com', v);
+  // 送信してリセットしたあとも自動入力が働く
+  await page.fill('#new-url', 'https://example.com');
+  await page.click('#add-form button[type=submit]');
+  await page.click('#toggle-add-btn');
+  await page.locator('#new-url').pressSequentially('https://next.example.com');
+  const v2 = await page.inputValue('#new-title');
+  check('追加のあとの次の入力でも、タイトルが自動で入る', v2 === 'next.example.com', v2);
+  // 自動値と同じ題名を貼っても、そのあとの URL の直しで上書きしない
+  await page.$eval('#new-url', (e) => {
+    const d = new DataTransfer();
+    d.setData('text', 'next.example.com\nhttps://p.example.com');
+    e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+  });
+  await page.locator('#new-url').pressSequentially('/x');
+  const v3 = await page.inputValue('#new-title');
+  check('貼り付けで入ったタイトルは、URL を直しても変わらない', v3 === 'next.example.com', v3);
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);

@@ -3451,12 +3451,14 @@
     if (!addPanel.hidden) newUrlInput.focus();
   });
 
-  // タイトル未入力時のみ、URLからの仮タイトルで自動補完する
+  // タイトルが空か、前に自動で入れた値のままの間は、URLからの仮タイトルで自動補完する
+  var autoTitle = '';
   newUrlInput.addEventListener('input', function () {
-    if (newTitleInput.value.trim() !== '') return;
+    if (newTitleInput.value.trim() !== '' && newTitleInput.value !== autoTitle) return;
     var scheme = classifyUrl(newUrlInput.value.trim());
     if (!scheme) return;
-    newTitleInput.value = deriveTentativeTitle(newUrlInput.value.trim(), scheme);
+    var tentative = deriveTentativeTitle(newUrlInput.value.trim(), scheme);
+    if (tentative) newTitleInput.value = autoTitle = tentative; // 打っている途中で解析できない URL では変えない
   });
   // 「タイトル+改行+URL」を貼ったときは、URL とタイトルの両方を入れる(input を出さないので、上のホスト名の自動補完は動かない)
   newUrlInput.addEventListener('paste', function (e) {
@@ -3465,6 +3467,7 @@
     e.preventDefault();
     newUrlInput.value = parsed.url;
     newTitleInput.value = parsed.title;
+    autoTitle = ''; // 貼ったタイトルは自動値と扱わない
   });
 
   addForm.addEventListener('submit', function (e) {
@@ -3502,6 +3505,7 @@
 
       if (!saveData(bookmarks)) return;
       addForm.reset();
+      autoTitle = '';
       addTagPicker.set([]);
       addTagPicker.showAll = false;
       addPanel.hidden = true;
