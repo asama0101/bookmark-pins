@@ -428,7 +428,7 @@
   .main { min-width: 0; }
 
   /* スクロールで動かした要素が、固定のヘッダー・件数表示の行・区画の見出しの下に隠れないようにする */
-  html { scroll-padding-top: calc(var(--sticky-h) + 48px); }
+  html { scroll-padding-top: calc(var(--sticky-h) + 48px); scroll-padding-bottom: 12px; }
 
   .side-col, .detail {
     position: sticky;
@@ -838,6 +838,9 @@
   #bookmark-list.list-mode .seal { grid-column: 2; width: 32px; height: 32px; border-radius: 10px; }
   #bookmark-list.list-mode .seal img, #bookmark-list.list-mode .seal svg { width: 18px; height: 18px; }
   #bookmark-list.list-mode .card--list .card-title { grid-column: 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* タイトル欄は省略のためにはみ出しを隠すので、リンクのフォーカス枠は欄の外側に出す */
+  #bookmark-list.list-mode .card-title:has(a:focus-visible) { outline: 3px solid var(--amber); outline-offset: 3px; }
+  #bookmark-list.list-mode .card-title a:focus-visible { outline: none; }
   #bookmark-list.list-mode .row-memo-preview { grid-column: 4; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #bookmark-list.list-mode .row-tags { grid-column: 5; min-width: 0; }
   #bookmark-list.list-mode .row-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2369,7 +2372,10 @@
     state.editDraft = null;
     render();
     var form = document.querySelector('.edit-form');
-    if (form) form.scrollIntoView({ block: 'nearest' });
+    if (form) {
+      form.scrollIntoView({ block: 'nearest' });
+      form.querySelector('#edit-url').focus({ preventScroll: true });
+    }
   }
 
   function renderList() {
@@ -3142,7 +3148,7 @@
   };
 
   function iconButton(action, label, icon) {
-    return '<button type="button" tabindex="-1" class="icon-btn" data-action="' + action + '" aria-label="' + label + '" title="' + label + '">' + icon + '</button>';
+    return '<button type="button" class="icon-btn" data-action="' + action + '" aria-label="' + label + '" title="' + label + '">' + icon + '</button>';
   }
 
   // カードの 2 行目。メモがあれば(検索語を強調した)メモ、無ければホスト名。file:・UNC はホスト名が無いので、パス(URL 欄の値)を出す。保存値は書き換えない
@@ -3230,7 +3236,7 @@
           check +
           grip +
           '<div class="seal">' + iconHtml + '</div>' +
-          '<h3 class="card-title"><a href="' + escapeHtml(resolveOpenHref(b)) + '" target="_blank" rel="noopener noreferrer" tabindex="-1">' + highlightText(b.title, tokens) + '</a></h3>' +
+          '<h3 class="card-title"><a href="' + escapeHtml(resolveOpenHref(b)) + '" target="_blank" rel="noopener noreferrer">' + highlightText(b.title, tokens) + '</a></h3>' +
         '</div>' +
         memoPreviewHtml +
         '<div class="row-foot">' +

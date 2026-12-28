@@ -1774,6 +1774,28 @@ for (const [url, title, want] of [
   check('貼り付けで入ったタイトルは、URL を直しても変わらない', v3 === 'next.example.com', v3);
 }
 
+// 6: 一覧のブックマークは、キーボードで開く・コピー・編集・削除できる
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0, { loginId: 'u', loginPassword: 'p' })]);
+  await p.focus('#layout-list-btn');
+  const seen = [];
+  for (let i = 0; i < 5; i++) {
+    await p.keyboard.press('Tab');
+    seen.push(await p.evaluate(() => {
+      const e = document.activeElement;
+      return e.matches('.card--list .card-title a') ? 'title' : e.closest('.card--list') ? e.getAttribute('data-action') : e.id || e.tagName;
+    }));
+  }
+  check('Tab で、カードのタイトルと操作ボタンに届く', seen.join() === 'title,copy-login-id,copy-login-password,edit,delete', seen);
+  await p.focus('.card--list [data-action="edit"]');
+  await p.keyboard.press('Enter');
+  const id = await p.evaluate(() => document.activeElement.id);
+  check('Enter で編集を開くと、URL 欄にフォーカスが移る', id === 'edit-url', id);
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);
