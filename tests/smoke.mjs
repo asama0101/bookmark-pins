@@ -1622,7 +1622,7 @@ const delT0 = (p) => p.click('.card--list[data-card-id="i0"] [data-action="delet
   await p.click('[data-edit-form] button[type=submit]');
   await p.waitForTimeout(500);
   const t = await storedTitles(p);
-  check('確認の表示中: 編集する件を別タブが削除したら、知らせて保存しない', JSON.stringify(t) === '["T0"]' && msgs[1] === 'このブックマークは、別のタブで削除されたため、保存できませんでした。' && (await p.$('[data-edit-form]')) === null && errs.length === 0, { t, msgs, errs });
+  check('確認の表示中: 編集する件を別タブが削除したら、知らせて保存しない', JSON.stringify(t) === '["T0"]' && msgs.length === 2 && msgs[1].includes('追加フォームへ移しました') && (await p.$('[data-edit-form]')) === null && errs.length === 0, { t, msgs, errs });
   await c.close();
 }
 {
@@ -2429,6 +2429,51 @@ async function openWithOther(data) {
   await p.keyboard.type('Z');
   const value = await p.locator('.tag-rename-input').inputValue();
   check('管理: 描き直しても、改名の入力が残る', value === 'newnameZ', value);
+  await c.close();
+}
+
+// ===== 編集中の入力を、黙って捨てない =====
+async function openEditing(memo) {
+  const t = await openTwo([bm(0), bm(1)]);
+  const msgs = [];
+  t.p.on('dialog', async (d) => { msgs.push(d.type() + ':' + d.message()); await (d.message().includes('置き換えます') ? d.dismiss() : d.accept()); });
+  await t.p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await t.p.fill('#edit-memo', memo);
+  return Object.assign(t, { msgs });
+}
+{
+  const { c, p, msgs } = await openEditing('LONG');
+  await p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: [bm(5)] })) });
+  await p.waitForTimeout(300);
+  const kept = await p.locator('#edit-memo').inputValue();
+  check('編集中: インポートの確認は、保存していない変更が失われると知らせ、キャンセルなら入力が残る', msgs.length === 1 && msgs[0].includes('保存していない変更も失われます') && kept === 'LONG', { msgs, kept });
+  await c.close();
+}
+{
+  const { c, p, other, msgs, errs } = await openEditing('LONG');
+  await delT0(other);
+  await p.waitForTimeout(300);
+  const memo = await p.locator('#new-memo').inputValue(), shown = await p.locator('#new-memo').isVisible(), forms = await p.locator('.edit-form').count();
+  check('編集中: 別タブが件を削除したら、入力を追加フォームへ移して知らせる', memo === 'LONG' && shown && forms === 0 && msgs.length === 1 && msgs[0].startsWith('alert:') && msgs[0].includes('追加フォームへ移しました') && errs.length === 0, { memo, shown, forms, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other, msgs, errs } = await openEditing('LONG');
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-url', 'https://typing.example.com');
+  await delT0(other);
+  await p.waitForTimeout(300);
+  const url = await p.locator('#new-url').inputValue(), memo = await p.locator('#new-memo').inputValue();
+  check('編集中: 追加フォームが入力中なら、上書きせずに残せないと知らせる', url === 'https://typing.example.com' && memo === '' && msgs.length === 1 && msgs[0].includes('残せませんでした') && errs.length === 0, { url, memo, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, msgs } = await openEditing('LONG');
+  await p.reload();
+  const changed = msgs.slice();
+  await p.locator('.card--list[data-card-id="i0"] [data-action="edit"]').click();
+  await p.reload();
+  check('編集中: 保存していない変更があるときだけ、再読み込みの前に確認が出る', changed.length === 1 && changed[0].startsWith('beforeunload:') && msgs.length === 1, { changed, msgs });
   await c.close();
 }
 

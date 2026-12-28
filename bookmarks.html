@@ -2060,6 +2060,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     // 絞り込み中のグループが無くなった(改名・削除・統合・編集で消えた)ら、絞り込みを外す
     if (state.filterGroup === '' ? countUngrouped() === 0 : state.filterGroup !== null && !getGroups().some(function (g) { return g.key === state.filterGroup; })) state.filterGroup = null;
     // 編集中のブックマークが、絞り込み・検索で見えなくなった場合、編集を終える。保存していない変更があれば残し、また見えたときに続きから編集できる
+    if (hasUnsavedEdit() && !bookmarks.some(function (b) { return b.id === state.editingId; })) rescueDraft();
     var visibleIds = getFiltered().map(function (b) { return b.id; });
     if (state.editingId !== null && visibleIds.indexOf(state.editingId) === -1 &&
       !(hasUnsavedEdit() && bookmarks.some(function (b) { return b.id === state.editingId; }))) state.editingId = null;
@@ -2405,6 +2406,28 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     return state.editingId !== null && !!state.editDraft && state.editDraft.id === state.editingId &&
       JSON.stringify(state.editDraft) !== JSON.stringify(state.editBase);
   }
+
+  // 編集中の件が別のタブで無くなったとき、入力中の内容を追加フォームへ移す。追加フォームも入力中なら、上書きせずに知らせるだけにする
+  function rescueDraft() {
+    var d = state.editDraft;
+    var free = !newUrlInput.value.trim();
+    state.editingId = null;
+    if (free) {
+      newUrlInput.value = d.url;
+      newTitleInput.value = d.title;
+      addTagPicker.set(d.tags);
+      document.getElementById('new-tag-text').value = d.tagText;
+      document.getElementById('new-group-text').value = d.groupName;
+      document.getElementById('new-login-id').value = d.loginId;
+      newPasswordInput.value = d.loginPassword;
+      document.getElementById('new-memo').value = d.memo;
+      addPanel.hidden = false;
+    }
+    alert('編集中の「' + d.title + '」は、別のタブで削除されたか、インポートで置き換えられました。' +
+      (free ? '入力中の内容を、追加フォームへ移しました。' : '追加フォームも入力中のため、編集の内容は残せませんでした。'));
+  }
+
+  window.addEventListener('beforeunload', function (e) { if (hasUnsavedEdit()) e.preventDefault(); });
 
   // いまの編集を終えて fn を呼ぶ。保存していない変更があれば、破棄してよいか聞く
   function leaveEdit(fn) {
@@ -3509,12 +3532,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       };
       function save() {
         var cur = bookmarks.find(function (x) { return x.id === id; }); // 保存の失敗や確認のあとは bookmarks が作り直されるので、取り直す
-        if (!cur) {
-          alert('このブックマークは、別のタブで削除されたため、保存できませんでした。');
-          state.editingId = null;
-          render();
-          return;
-        }
+        if (!cur) { render(); return; } // 別のタブで削除された。知らせるのと、入力を移すのは render()(rescueDraft)
         if (changed('url')) {
           cur.url = v.url;
           cur.scheme = scheme;
@@ -3847,7 +3865,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       function ask(again) {
         var shown = localStorage.getItem(STORAGE_KEY);
         var message = (again ? '別のタブで内容が変わったため、もう一度確認します。' : '') + '現在のブックマーク(' + bookmarks.length + ' 件)を、インポートするデータ(' + sanitized.length + ' 件' +
-          (skipped ? '、URL不正のため ' + skipped + ' 件は除外' : '') + ')で置き換えます。よろしいですか?';
+          (skipped ? '、URL不正のため ' + skipped + ' 件は除外' : '') + ')で置き換えます。' +
+          (hasUnsavedEdit() ? '編集中の「' + state.editBase.title + '」の、保存していない変更も失われます。' : '') + 'よろしいですか?';
         afterConfirm(message, function () {
           if (localStorage.getItem(STORAGE_KEY) !== shown) { ask(true); return; }
           bookmarks = sanitized;
