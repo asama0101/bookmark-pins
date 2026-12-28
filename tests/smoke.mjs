@@ -18,8 +18,8 @@ const browser = await chromium.launch();
 // テストは Google へ通信しない: どの保存領域でも、要求を控えてから止める
 const googleReqs = [];
 const launchedContext = browser.newContext.bind(browser);
-browser.newContext = async () => {
-  const c = await launchedContext();
+browser.newContext = async (...args) => {
+  const c = await launchedContext(...args);
   await c.route('https://www.google.com/**', (r) => { googleReqs.push(r.request().url()); return r.abort(); });
   return c;
 };
@@ -1848,8 +1848,13 @@ await page.waitForFunction(() => document.querySelector('#bookmark-list').textCo
     data: (await storedJson(page, KEY) || []).map((b) => Object.fromEntries(Object.keys(b).filter((k) => k !== 'id' && k !== 'order').sort().map((k) => [k, b[k]]))),
     extra: await Promise.all(Object.keys(extra).map((k) => storedJson(page, k))),
   });
+  const shownMemos = []; // 詳細パネルに出たメモ(出ていなければ、下の実行の有無は確かめたことにならない)
   const xssAfterViewing = async () => {
-    for (const card of await page.locator('.card--list').all()) await card.click({ position: { x: 6, y: 6 } });
+    for (const card of await page.locator('.card--list').all()) {
+      await card.click({ position: { x: 6, y: 6 } });
+      const det = await page.$eval('#detail', (e) => e.textContent);
+      shownMemos.push([0, 1].find((i) => det.includes(X + ' memo' + i)));
+    }
     await page.waitForTimeout(300); // img の読み込み失敗(onerror)が起きる時間
     return page.evaluate(() => window.xss);
   };
@@ -1867,7 +1872,7 @@ await page.waitForFunction(() => document.querySelector('#bookmark-list').textCo
   const after = await shape();
   const x2 = await xssAfterViewing();
   check('入出力の往復: id と order 以外が一致する', before.data.length === 2 && JSON.stringify(after) === JSON.stringify(before), { before, after });
-  check('入出力の往復: HTML を含む文字は実行されない', x1 === undefined && x2 === undefined, { x1, x2 });
+  check('入出力の往復: HTML を含む文字は実行されない', x1 === undefined && x2 === undefined && shownMemos.slice().sort().join() === '0,0,1,1', { x1, x2, shownMemos });
   await page.evaluate(() => localStorage.clear());
 }
 
@@ -1941,10 +1946,10 @@ await page.click('.card--list .card-title a');
     localStorage.setItem('bookmarks_data', JSON.stringify(data));
   });
   // このタブが取り込んで描き直したのを確かめてから、保存する
-  await p.waitForFunction(() => document.querySelector('#bookmark-list').textContent.includes('seen'), null, { timeout: 3000 }).catch(() => {});
+  const arrived = await p.waitForFunction(() => document.querySelector('#bookmark-list').textContent.includes('seen'), null, { timeout: 3000 }).then(() => true, () => false);
   await submitEdit(p);
   const b = await storedOne(p, 'i0');
-  check('別タブが変えたタグとグループは、メモだけの編集で戻らない', b.memo === 'm' && b.tags.join() === 'new' && b.groupName === 'new', b);
+  check('別タブが変えたタグとグループは、メモだけの編集で戻らない', arrived && b.memo === 'm' && b.tags.join() === 'new' && b.groupName === 'new', { arrived, b });
   await c.close();
 }
 
