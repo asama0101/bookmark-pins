@@ -2783,6 +2783,8 @@ for (const [name, text, url, title] of [
   if (kept.length) await p.click('[data-action="cancel-tag-edit"]');
   await rename('p,q', 'P,Q');
   check('改名: 区切り文字を含む既存の名前の、表記直しは通る', (await tags()).includes('P,Q'), await tags());
+  await rename('a', 'p,q');
+  check('改名: 別のタグから、区切り文字を含む既存の名前への統合は通る', JSON.stringify(await tags()) === '["P,Q"]', await tags());
   await c.close();
 }
 
@@ -2799,6 +2801,11 @@ for (const [name, text, url, title] of [
   await add(p, 'new2');
   const after = { search: await p.inputValue('#search-input'), titles: await titles(p) };
   check('追加: 検索語に合う件なら、検索が残る', after.search === 'new' && after.titles.includes('new2'), after);
+  await pickTag(p, 'a');
+  await p.fill('#search-input', 'new');
+  await add(p, 'new3');
+  const both = { search: await p.inputValue('#search-input'), titles: await titles(p) };
+  check('追加: 絞り込みで隠れても、合っている検索語は消さない', both.search === 'new' && both.titles.includes('new3'), both);
   await c.close();
 }
 

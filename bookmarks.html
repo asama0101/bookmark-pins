@@ -3659,9 +3659,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       addTagPicker.set([]);
       addTagPicker.showAll = false;
       addPanel.hidden = true;
-      // 絞り込み・検索で、追加した件が見えないなら、外す(追加できていないように見えるため)
-      if (!getFiltered().some(function (b) { return b.id === id; })) {
-        state.filterTag = state.filterGroup = null;
+      // 追加した件が見えないなら、絞り込み、次に検索の順で外す(追加できていないように見えるため)
+      function hidden() { return !getFiltered().some(function (b) { return b.id === id; }); }
+      if (hidden()) state.filterTag = state.filterGroup = null;
+      if (hidden()) {
         state.search = searchInput.value = '';
         updateSearchClearVisibility();
       }
