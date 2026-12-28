@@ -2686,7 +2686,26 @@ for (const [name, text, url, title] of [
   const path = '\\\\srv\\share\\a.html';
   await open(p, [bm(0, { title: 'Google', memo: '検索', url: path, scheme: 'unc', domain: null })]);
   const sub = await p.textContent('.row-memo-preview');
-  check('共有フォルダの件は、パスとメモの両方を出す', sub === path + ' — 検索', sub);
+  check('共有フォルダの件は、パスとメモの両方を出す', sub === '検索 — ' + path, sub);
+  await c.close();
+}
+
+// 指摘9: リスト表示は1行で切るので、共有パスが長くてもメモが欄の中に見える
+{
+  const c = await browser.newContext({ viewport: { width: 960, height: 900 } });
+  const p = await c.newPage();
+  const path = '\\\\srv\\share\\' + 'very-long-folder-name\\'.repeat(10) + 'a.html';
+  await open(p, [bm(0, { memo: '検索', url: path, scheme: 'unc', domain: null })]);
+  await p.evaluate(() => localStorage.setItem('bookmarks_layout', 'list'));
+  await p.reload();
+  const at = await p.$eval('.row-memo-preview', (el) => {
+    const node = el.firstChild, start = node.textContent.indexOf('検索'), range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + 2);
+    const m = range.getBoundingClientRect(), box = el.getBoundingClientRect();
+    return { left: m.left, right: m.right, boxLeft: box.left, boxRight: box.right, cut: el.scrollWidth > el.clientWidth };
+  });
+  check('リスト表示: 長い共有パスでも、メモが欄の中に見える', at.cut && at.left >= at.boxLeft && at.right <= at.boxRight, at);
   await c.close();
 }
 
@@ -2696,13 +2715,17 @@ for (const [name, text, url, title] of [
   for (const width of [960, 1440]) {
     const c = await browser.newContext({ viewport: { width, height: 900 } });
     const p = await c.newPage();
-    await open(p, Array.from({ length: 40 }, (_, i) => bm(i)));
+    await open(p, Array.from({ length: 40 }, (_, i) => bm(i, i ? {} : { memo: Array(60).fill('行').join('\n') })));
     await p.locator('.card--list').first().click({ position: { x: 3, y: 60 } });
     await p.waitForTimeout(100);
-    at[width] = await p.evaluate(() => ({ top: Math.round(document.getElementById('detail').getBoundingClientRect().top), scroll: Math.round(scrollY) }));
+    at[width] = await p.evaluate(() => ({
+      title: Math.round(document.querySelector('.detail-title').getBoundingClientRect().top),
+      header: Math.round(document.querySelector('.app-header').getBoundingClientRect().bottom),
+      scroll: Math.round(scrollY),
+    }));
     await c.close();
   }
-  check('幅960pxでは詳細が画面の中に来て、1440pxではスクロールしない', at[960].top < 900 && at[1440].scroll === 0, at);
+  check('幅960pxでは詳細の題がヘッダーの下の画面内に来て、1440pxではスクロールしない', at[960].title >= at[960].header && at[960].title < 900 && at[1440].scroll === 0, at);
 }
 
 // 指摘17: アイコンは、画面の近くのぶんだけ取りに行く

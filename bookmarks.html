@@ -3323,7 +3323,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   // カードの 2 行目。メモがあれば(検索語を強調した)メモ、無ければホスト名。file:・UNC はホスト名が無いので、パス(URL 欄の値)を出す。保存値は書き換えない
   function subLine(b, tokens) {
     var memo = b.memo ? highlightText(b.memo, tokens) : '';
-    if (b.scheme === 'file' || b.scheme === 'unc') return escapeHtml(b.url) + (memo && ' — ' + memo); // 開く先が分かるよう、メモがあってもパスを出す
+    if (b.scheme === 'file' || b.scheme === 'unc') return (memo && memo + ' — ') + escapeHtml(b.url); // メモがあってもパスを出す。リストは1行で切るので、メモを先にする
     if (memo) return memo;
     return b.domain ? escapeHtml(b.domain) : '';
   }
