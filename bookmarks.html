@@ -1466,7 +1466,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   /* ---------- URL 判定 ---------- */
 
   function classifyUrl(raw) {
-    var web = /^(https?):\/\/[^\/?#]*/i.exec(raw);
+    var web = /^(https?):\/\/[^\/\\?#]*/i.exec(raw);
     if (web) {
       if (/\s/.test(web[0])) return null; // ホスト名に空白がある(パスの空白は、ブラウザが開ける)
       try { new URL(raw); } catch (e) { return null; }
@@ -1506,7 +1506,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     }
   }
 
-  // 貼り付けた「タイトル+改行+URL」を分ける。空行を除いてちょうど2行で、2行目だけが URL のときに限る
+  // 貼り付けた「タイトル+改行+URL」を分ける。空行を除いてちょうど2行で、2行目が URL で、1行目が別の URL でないときに限る
   function parseTitleAndUrl(text) {
     var lines = String(text).split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
     if (lines.length !== 2 || !classifyUrl(lines[1])) return null;
@@ -2180,9 +2180,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
     // 入力欄に残っている未確定の語をタグにする
     picker.commit = function () {
-      var v = textEl.value.trim();
+      var raw = textEl.value, v = raw.trim();
       textEl.value = '';
-      if (v) { add(v); onManual(); } // 重複で足さなくても、入力欄は空になったので知らせる
+      if (v) add(v);
+      if (raw) onManual(); // 空白だけ・重複で足さなくても、入力欄は空になったので知らせる
       refresh();
     };
     picker.set = function (tags) {
@@ -2405,8 +2406,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   // いまの編集を終えて fn を呼ぶ。保存していない変更があれば、破棄してよいか聞く
   function leaveEdit(fn) {
-    if (hasUnsavedEdit()) afterConfirm('編集中の「' + state.editBase.title + '」に、保存していない変更があります。破棄しますか?', fn);
-    else fn();
+    if (!hasUnsavedEdit()) fn();
+    // 破棄に同意した下書きは、すぐに捨てる(反映を待つ間に別のタブがその件を削除しても、追加フォームへ移さない)
+    else if (afterConfirm('編集中の「' + state.editBase.title + '」に、保存していない変更があります。破棄しますか?', fn)) state.editDraft = null;
   }
 
   // 編集を始める。編集フォームは全幅で出て、押した場所から離れることがあるので、フォームを見える位置へ動かす
@@ -3541,11 +3543,11 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     });
   }
 
-  // confirm が OK なら、別のタブの保存を読み直してから fn を呼ぶ。
+  // confirm が OK なら、別のタブの保存を読み直してから fn を呼ぶ。OK かどうかを返す。
   // confirm の直後はまだ古い値しか読めない。別タブの変更は 1 件ずつ届くので、溜まった分がすべて届くまで少し(50ms)待つ。
   // storage イベントはまだ届いていないことがあるので、色と並びも読み直す(古いままだと、次の render() が上書きする)
   function afterConfirm(message, fn) {
-    if (!confirm(message)) return;
+    if (!confirm(message)) return false;
     setTimeout(function () {
       bookmarks = loadData();
       groupOrder = loadGroupOrder();
@@ -3553,6 +3555,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       groupColors = loadColors(GROUP_COLOR_KEY);
       fn();
     }, 50);
+    return true;
   }
 
   /* ---------- 追加フォーム ---------- */

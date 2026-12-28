@@ -1,5 +1,5 @@
 // bookmarks.html の動作確認(ブラウザで開いて、データを壊す変更が入っていないか確かめる)。
-// 使い方: npm i --no-save playwright && npx playwright install chromium && node tests/smoke.mjs   (リポジトリ直下で実行。アプリ本体に依存は増えない)
+// 使い方: npm i --no-save playwright@1.66.1 && npx playwright install chromium && node tests/smoke.mjs   (リポジトリ直下で実行。アプリ本体に依存は増えない)
 import { chromium } from 'playwright';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
@@ -2347,29 +2347,44 @@ for (const [zone, time, want] of [
 
   const X = '"><img src=x onerror="window.xss=1">';
   await open(p, [bm(0, { title: 'q' + X, tags: ['q' + X], groupName: 'q' + X, memo: 'q' + X, loginId: X, opens: [Date.now()] }), bm(1, { tags: ['q2'] })]);
+  const ran = []; // 実行された画面の名前
+  const at = async (screen) => {
+    await p.waitForTimeout(100);
+    if (await p.evaluate(() => { const x = window.xss; delete window.xss; return x !== undefined; })) ran.push(screen);
+  };
+  await at('一覧');
   await p.locator('.card--list').first().click({ position: { x: 6, y: 6 } });
+  await at('詳細');
   await p.fill('#search-input', '#q');
   await p.waitForSelector('#tag-search-suggest li');
+  await at('タグ候補');
   await p.fill('#search-input', 'q');
+  await at('検索');
   await p.fill('#search-input', '');
   await p.locator('[data-action="edit"]').first().click();
   await p.waitForSelector('#edit-tag-chips .tag-chip');
+  await at('編集');
   await p.click('[data-action="cancel-edit"]');
   await p.click('#tag-manage-open-btn');
   for (const kind of ['group', 'tag']) {
     await p.click(`[data-manage-tab="${kind}"]`);
+    await at('管理 ' + kind);
     await p.locator('[data-action="toggle-tag-color"]').first().click();
+    await at('色 ' + kind);
     await p.locator('[data-action="bulk-open"]').first().click();
+    await at('付け外し ' + kind);
     await p.click('#bulk-cancel');
     await p.locator('[data-action="edit-tag"]').first().click();
     await p.fill('.tag-rename-input', 'z' + X);
     await p.press('.tag-rename-input', 'Enter');
     await p.waitForSelector('[data-action="apply-rename"]');
+    await at('改名の確認 ' + kind);
     await p.click('[data-action="cancel-rename"]');
     await p.click('[data-action="cancel-tag-edit"]');
   }
   await p.waitForTimeout(300);
-  check('HTML を含む文字は、候補・編集・管理・改名・付け外し・検索でも実行されない', (await p.evaluate(() => window.xss)) === undefined);
+  await at('最後');
+  check('HTML を含む文字は、候補・編集・管理・改名・付け外し・検索でも実行されない', !ran.length, ran);
 
   await open(p, [bm(0, { tags: ['a', 'B'] }), bm(1, { tags: ['a'] })]);
   // 色は、そのタグを持つ件を入れたあとに指定して読み直す(使われていない色は消される)
@@ -2658,6 +2673,15 @@ for (const [name, text, url, title] of [
   const all = await stored();
   check('開けない URL は保存せず、パスの空白は通す', Object.values(added).join() === '0,0,0,1' && all.every((b) => b.title), { added, titles: all.map((b) => b.title) });
   check('以前の版で保存した https:// の件は、メモだけを直せる', all.find((b) => b.id === 'i0').memo === 'z', all[0]);
+  await p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.fill('#edit-title', ' ');
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(200);
+  const old = (await stored()).find((b) => b.id === 'i0');
+  check('以前の版で保存した https:// の件は、題を空白にすると URL が題になる', old.title === 'https://', old);
+  await add(p, ' ', 'https://ex.com\\My Page');
+  await p.waitForTimeout(150);
+  check('ホスト名の後ろが \\ の URL は、パスの空白があっても追加できる', (await stored()).some((b) => b.url === 'https://ex.com\\My Page'), await stored());
   await c.close();
 }
 
@@ -2819,6 +2843,46 @@ for (const [name, text, url, title] of [
   await p.keyboard.press('/');
   const active = await p.evaluate(() => document.activeElement.id);
   check('ショートカット: チェックのあとの / で、検索欄へ移る', active === 'search-input', active);
+  await c.close();
+}
+
+// タグ欄に空白だけを打って Enter しても、「保存していない変更」にはならない
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const dialogs = [];
+  await open(p, [bm(0)]);
+  await p.evaluate(() => { window.asked = 0; window.confirm = () => { window.asked++; return false; }; });
+  await p.click('[data-action="edit"]');
+  await p.fill('#edit-tag-text', '  ');
+  await p.press('#edit-tag-text', 'Enter');
+  await p.keyboard.press('Escape');
+  const after = { asked: await p.evaluate(() => window.asked), forms: await p.locator('.edit-form').count() };
+  check('タグ欄の空白だけの Enter は、変更にしない', after.asked === 0 && after.forms === 0, after);
+  await c.close();
+}
+
+// 破棄の確認中に、別のタブがその件を削除しても、破棄した内容は追加フォームへ移さない
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0)]);
+  await p.reload(); // open() が差し替えた confirm・alert を戻す
+  const q = await c.newPage();
+  await open(q, undefined);
+  const dialogs = [];
+  p.on('dialog', async (d) => {
+    dialogs.push(d.type());
+    if (d.type() === 'confirm') await q.evaluate((k) => localStorage.setItem(k, '[]'), KEY);
+    await d.accept();
+  });
+  await p.click('[data-action="edit"]');
+  await p.fill('#edit-memo', 'secret memo');
+  await p.fill('#edit-login-password', 'secret');
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(300);
+  const left = { dialogs, memo: await p.inputValue('#new-memo'), password: await p.inputValue('#new-login-password'), url: await p.inputValue('#new-url') };
+  check('破棄に同意した内容は、追加フォームへ移さない', JSON.stringify(left) === JSON.stringify({ dialogs: ['confirm'], memo: '', password: '', url: '' }), left);
   await c.close();
 }
 
