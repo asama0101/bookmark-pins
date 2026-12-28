@@ -3333,34 +3333,41 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   // root の中の各カードで、タグのチップが MAX_TAG_ROWS 行を超えるとき、後ろのチップを隠して「+N」(ホバーで名前)を足す。何度呼んでも同じ結果になる。
   function collapseRowTags(root) {
-    Array.prototype.forEach.call(root.querySelectorAll('.row-tags'), function (box) {
+    var max = maxTagRows();
+    function rowCount(x) {
+      var tops = [];
+      x.tags.concat(x.more || []).forEach(function (el) {
+        if (!el.hidden && tops.indexOf(el.offsetTop) === -1) tops.push(el.offsetTop);
+      });
+      return tops.length;
+    }
+    // カードごとに書いて測ると、そのたびに配置の計算が走って遅い。全カードをまとめて、測る・書くを交互に行う
+    var rows = Array.prototype.map.call(root.querySelectorAll('.row-tags'), function (box) {
       var oldMore = box.querySelector('.row-tag-more');
       if (oldMore) box.removeChild(oldMore);
       box.classList.remove('row-tags--squeeze');
       var tags = Array.prototype.slice.call(box.querySelectorAll('.row-tag'));
       tags.forEach(function (t) { t.hidden = false; });
-      var more = null;
-      function rowCount() {
-        var tops = [];
-        tags.concat(more ? [more] : []).forEach(function (el) {
-          if (!el.hidden && tops.indexOf(el.offsetTop) === -1) tops.push(el.offsetTop);
-        });
-        return tops.length;
-      }
-      if (rowCount() <= maxTagRows()) return;
-      more = document.createElement('span');
-      more.className = 'row-tag-more';
-      more.textContent = '+0';
-      box.appendChild(more);
-      var hidden = 0;
-      for (var i = tags.length - 1; i > 0 && rowCount() > maxTagRows(); i--) {
-        tags[i].hidden = true;
-        hidden++;
-        more.textContent = '+' + hidden;
-      }
-      if (!hidden) { box.removeChild(more); return; }
-      if (rowCount() > maxTagRows()) box.classList.add('row-tags--squeeze');
-      more.title = tags.slice(tags.length - hidden).map(function (t) { return t.textContent; }).join(' / ');
+      return { box: box, tags: tags, more: null, hidden: 0 };
+    }).filter(function (x) { return x.tags.length > 1; });
+    var over = rows.filter(function (x) { return rowCount(x) > max; });
+    over.forEach(function (x) {
+      x.more = document.createElement('span');
+      x.more.className = 'row-tag-more';
+      x.more.textContent = '+0';
+      x.box.appendChild(x.more);
+    });
+    for (var todo = over; todo.length;) {
+      todo = todo.filter(function (x) { return x.hidden < x.tags.length - 1 && rowCount(x) > max; });
+      todo.forEach(function (x) {
+        x.hidden++;
+        x.tags[x.tags.length - x.hidden].hidden = true;
+        x.more.textContent = '+' + x.hidden;
+      });
+    }
+    over.filter(function (x) { return rowCount(x) > max; }).forEach(function (x) { x.box.classList.add('row-tags--squeeze'); });
+    over.forEach(function (x) {
+      x.more.title = x.tags.slice(x.tags.length - x.hidden).map(function (t) { return t.textContent; }).join(' / ');
     });
   }
 

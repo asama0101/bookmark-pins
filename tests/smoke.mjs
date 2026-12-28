@@ -2740,6 +2740,26 @@ for (const [name, text, url, title] of [
   await c.close();
 }
 
+// 指摘7: リスト表示の検索は、件数が多くても1文字ごとに固まらない(「+N」の計算をまとめて行う)
+{
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const p = await c.newPage();
+  await open(p, Array.from({ length: 1000 }, (_, i) => bm(i, { tags: ['長いタグ名その' + i % 7, 'もう一つのタグ' + i % 5, 'さらに長い名前のタグ' + i % 3] })));
+  await p.click('#layout-list-btn');
+  const ms = await p.evaluate(() => {
+    const input = document.getElementById('search-input');
+    return ['t', '', 't'].map((v) => {
+      input.value = v;
+      const start = performance.now();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.body.offsetHeight; // 配置の計算まで含めて測る
+      return Math.round(performance.now() - start);
+    });
+  });
+  check('リスト: 1000件で検索しても固まらない', Math.max(...ms) < 1500, ms);
+  await c.close();
+}
+
 await browser.close();
 console.log(failed ? failed + ' 件失敗' : 'すべて成功');
 process.exit(failed ? 1 : 0);
