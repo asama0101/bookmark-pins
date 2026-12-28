@@ -1,5 +1,5 @@
 // bookmarks.html の動作確認(ブラウザで開いて、データを壊す変更が入っていないか確かめる)。
-// 使い方: npm i --no-save playwright && npx playwright install chromium && node tests/smoke.mjs   (リポジトリ直下で実行。アプリ本体に依存は増えない)
+// 使い方: npm i --no-save playwright@1.66.1 && npx playwright install chromium && node tests/smoke.mjs   (リポジトリ直下で実行。アプリ本体に依存は増えない)
 import { chromium } from 'playwright';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
@@ -1622,7 +1622,7 @@ const delT0 = (p) => p.click('.card--list[data-card-id="i0"] [data-action="delet
   await p.click('[data-edit-form] button[type=submit]');
   await p.waitForTimeout(500);
   const t = await storedTitles(p);
-  check('確認の表示中: 編集する件を別タブが削除したら、知らせて保存しない', JSON.stringify(t) === '["T0"]' && msgs[1] === 'このブックマークは、別のタブで削除されたため、保存できませんでした。' && (await p.$('[data-edit-form]')) === null && errs.length === 0, { t, msgs, errs });
+  check('確認の表示中: 編集する件を別タブが削除したら、知らせて保存しない', JSON.stringify(t) === '["T0"]' && msgs.length === 2 && msgs[1].includes('追加フォームへ移しました') && (await p.$('[data-edit-form]')) === null && errs.length === 0, { t, msgs, errs });
   await c.close();
 }
 {
@@ -2320,6 +2320,831 @@ for (const [zone, time, want] of [
     });
     check('長い名前のタグでも、リストのタグは1段(幅 ' + width + 'px)', r.rows === 1 && r.text === '+11' && r.over <= 1 && r.first > 40, r);
   }
+  await c.close();
+}
+
+// 守り: 危険な URL の拒否、noopener、HTML を含む文字の非実行、タグの統合
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  p.setDefaultTimeout(5000);
+  const data = () => p.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+
+  await open(p, [bm(0)]);
+  await add(p, 'x', 'javascript:alert(1)');
+  check('追加: javascript: の URL は保存しない', (await data()).length === 1, await data());
+  await p.click('#toggle-add-btn');
+  await p.locator('[data-action="edit"]').first().click();
+  await p.fill('#edit-url', 'javascript:alert(1)');
+  await p.click('.edit-form button[type=submit]');
+  await p.waitForTimeout(100);
+  check('編集: javascript: の URL は保存しない', (await data())[0].url === 'https://e0.example.com', await data());
+
+  await open(p, [bm(0, { opens: [Date.now() - 1000] })]);
+  await p.locator('.card--list').click({ position: { x: 6, y: 6 } });
+  const rels = await p.$$eval('.top-site, .card-title a, .detail-open', (els) => els.map((e) => e.target + ' ' + e.rel));
+  check('開くリンクは、すべて noopener が付く', rels.length === 3 && rels.every((r) => r === '_blank noopener noreferrer'), rels);
+
+  const X = '"><img src=x onerror="window.xss=1">';
+  await open(p, [bm(0, { title: 'q' + X, tags: ['q' + X], groupName: 'q' + X, memo: 'q' + X, loginId: X, opens: [Date.now()] }), bm(1, { tags: ['q2'], url: '\\\\srv\\share\\' + X, scheme: 'unc', domain: null })]);
+  const ran = []; // 実行された画面の名前
+  const at = async (screen) => {
+    await p.waitForTimeout(100);
+    if (await p.evaluate(() => { const x = window.xss; delete window.xss; return x !== undefined; })) ran.push(screen);
+  };
+  await at('一覧');
+  await p.locator('.card--list').first().click({ position: { x: 6, y: 6 } });
+  await at('詳細');
+  await p.locator('.card--list').nth(1).click({ position: { x: 6, y: 6 } });
+  await at('詳細 UNC');
+  await p.fill('#search-input', '#q');
+  await p.waitForSelector('#tag-search-suggest li');
+  await at('タグ候補');
+  await p.fill('#search-input', 'q');
+  await at('検索');
+  await p.fill('#search-input', '');
+  await p.locator('[data-action="edit"]').first().click();
+  await p.waitForSelector('#edit-tag-chips .tag-chip');
+  await at('編集');
+  await p.fill('#edit-tag-text', 'q' + X);
+  await p.fill('#search-input', 'q'); // 描き直して、未確定のタグをフォームに入れ直す
+  await at('編集 未確定のタグ');
+  await p.fill('#search-input', '');
+  await p.click('[data-action="cancel-edit"]');
+  await p.locator('[data-action="edit"]').nth(1).click();
+  await at('編集 UNC');
+  await p.click('[data-action="cancel-edit"]');
+  await p.click('#tag-manage-open-btn');
+  for (const kind of ['group', 'tag']) {
+    await p.click(`[data-manage-tab="${kind}"]`);
+    await at('管理 ' + kind);
+    await p.locator('[data-action="toggle-tag-color"]').first().click();
+    await at('色 ' + kind);
+    await p.locator('[data-action="bulk-open"]').first().click();
+    await at('付け外し ' + kind);
+    await p.click('#bulk-cancel');
+    await p.locator('[data-action="edit-tag"]').first().click();
+    await p.fill('.tag-rename-input', 'z' + X);
+    await p.press('.tag-rename-input', 'Enter');
+    await p.waitForSelector('[data-action="apply-rename"]');
+    await at('改名の確認 ' + kind);
+    await p.click('[data-action="cancel-rename"]');
+    await p.click('[data-action="cancel-tag-edit"]');
+  }
+  await p.waitForTimeout(300);
+  await at('最後');
+  check('HTML を含む文字は、候補・編集・管理・改名・付け外し・検索でも実行されない', !ran.length, ran);
+
+  await open(p, [bm(0, { tags: ['a', 'B'] }), bm(1, { tags: ['a'] })]);
+  // 色は、そのタグを持つ件を入れたあとに指定して読み直す(使われていない色は消される)
+  await p.evaluate(() => localStorage.setItem('bookmarks_tag_colors', JSON.stringify({ a: 10, b: 200 })));
+  await open(p);
+  await p.click('#tag-manage-open-btn');
+  await p.click('[data-manage-tab="tag"]');
+  await p.click('[data-action="edit-tag"][data-tag="a"]');
+  await p.fill('.tag-rename-input', 'b');
+  await p.press('.tag-rename-input', 'Enter');
+  await p.click('[data-action="apply-rename"]');
+  const merged = { t: (await data()).map((b) => b.tags), c: await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_tag_colors'))) };
+  check('タグの統合: 重複せず、既存の表記と色を残す', JSON.stringify(merged) === '{"t":[["B"],["B"]],"c":{"b":200}}', merged);
+  await c.close();
+}
+
+// ===== 別のタブの保存で描き直しても、確定前の文字が残る =====
+// p で操作中に、other がカードを開く(開いた記録が保存されて、p が描き直される)
+async function openWithOther(data) {
+  const c = await browser.newContext();
+  await c.route(/^https?:\/\/[^\/]*example\.com/, (r) => r.fulfill({ body: 'x' }));
+  const p = await c.newPage();
+  await open(p, data);
+  const other = await c.newPage();
+  await open(other);
+  const redraw = () => other.locator('.card-title a').last().click().then(() => p.waitForTimeout(300));
+  return { c, p, redraw };
+}
+{
+  const { c, p, redraw } = await openWithOther([bm(0, { tags: ['work'] }), bm(1)]);
+  await p.evaluate(() => { window.asked = 0; window.confirm = () => { window.asked++; return false; }; });
+  await p.locator('[data-action="edit"]').first().click();
+  await p.locator('#edit-tag-text').pressSequentially('wor');
+  await redraw();
+  await p.keyboard.type('X');
+  const value = await p.locator('#edit-tag-text').inputValue();
+  await p.keyboard.press('Escape');
+  const asked = await p.evaluate(() => window.asked);
+  // すでに付いているタグを確定しても、「変更あり」にならない
+  if (await p.locator('.edit-form').count()) {
+    await p.fill('#edit-tag-text', 'work');
+    await p.press('#edit-tag-text', 'Enter');
+    await p.keyboard.press('Escape');
+  }
+  const after = await p.evaluate(() => window.asked);
+  const forms = await p.locator('.edit-form').count();
+  check('編集: 別のタブの変更で描き直しても、確定前のタグが残る', value === 'worX' && asked === 1 && after === 1 && forms === 0, { value, asked, after, forms });
+  await c.close();
+}
+{
+  const { c, p, redraw } = await openWithOther([bm(0, { tags: ['a'] }), bm(1)]);
+  await p.click('#tag-manage-open-btn');
+  await p.click('[data-manage-tab="tag"]');
+  await p.click('[data-action="edit-tag"]');
+  await p.fill('.tag-rename-input', 'newname');
+  await redraw();
+  await p.keyboard.type('Z');
+  const value = await p.locator('.tag-rename-input').inputValue();
+  check('管理: 描き直しても、改名の入力が残る', value === 'newnameZ', value);
+  await c.close();
+}
+
+// ===== 編集中の入力を、黙って捨てない =====
+async function openEditing(memo) {
+  const t = await openTwo([bm(0), bm(1)]);
+  const msgs = [];
+  t.p.on('dialog', async (d) => { msgs.push(d.type() + ':' + d.message()); await (d.message().includes('で置き換えます。') ? d.dismiss() : d.accept()); });
+  await t.p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await t.p.fill('#edit-memo', memo);
+  return Object.assign(t, { msgs });
+}
+{
+  const { c, p, msgs } = await openEditing('LONG');
+  await p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: [bm(5)] })) });
+  await p.waitForTimeout(300);
+  const kept = await p.locator('#edit-memo').inputValue();
+  check('編集中: インポートの確認は、保存していない変更が失われると知らせ、キャンセルなら入力が残る', msgs.length === 1 && msgs[0].includes('保存していない変更も失われます') && kept === 'LONG', { msgs, kept });
+  await c.close();
+}
+{
+  const { c, p, other, msgs, errs } = await openEditing('LONG');
+  await delT0(other);
+  await p.waitForTimeout(300);
+  const memo = await p.locator('#new-memo').inputValue(), shown = await p.locator('#new-memo').isVisible(), forms = await p.locator('.edit-form').count();
+  check('編集中: 別タブが件を削除したら、入力を追加フォームへ移して知らせる', memo === 'LONG' && shown && forms === 0 && msgs.length === 1 && msgs[0].startsWith('alert:') && msgs[0].includes('追加フォームへ移しました') && errs.length === 0, { memo, shown, forms, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other, msgs, errs } = await openEditing('LONG');
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-url', 'https://typing.example.com');
+  await delT0(other);
+  await p.waitForTimeout(300);
+  const url = await p.locator('#new-url').inputValue(), memo = await p.locator('#new-memo').inputValue();
+  check('編集中: 追加フォームが入力中なら、置き換えるか聞き、OK なら全部の欄を置き換える', url === 'https://e0.example.com' && memo === 'LONG' && msgs.length === 1 && msgs[0].startsWith('confirm:') && msgs[0].includes('別のタブで削除された') && msgs[0].includes('書きかけ') && !msgs[0].includes('LONG') && errs.length === 0, { url, memo, msgs, errs });
+  await c.close();
+}
+// 別のタブで消えた件の編集の内容を、追加フォームへ移す
+const ADD_IDS = ['new-url', 'new-title', 'new-tag-text', 'new-group-text', 'new-login-id', 'new-login-password', 'new-memo'];
+const addFields = (p) => p.evaluate((ids) => ids.map((id) => document.getElementById(id).value).concat([...document.querySelectorAll('#new-tag-chips .tag-chip')].map((e) => e.dataset.name)), ADD_IDS);
+const MOVED = ['https://e0.example.com', 'T0', 'half', 'grp', 'uid', 'SECRETPW', 'LONG', 'tag1'];
+const EMPTY = ['', '', '', '', '', '', ''];
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const DISCARD = '追加フォームへ移した内容は、まだ保存していません。破棄しますか?';
+// p で i0 を編集する。answer.ok で、確認への答えを変える
+async function openMoving() {
+  const t = await openTwo([bm(0, { tags: ['tag1'], groupName: 'grp', loginId: 'uid', loginPassword: 'SECRETPW' }), bm(1), bm(2)]);
+  const msgs = [], answer = { ok: true };
+  t.p.on('dialog', async (d) => { msgs.push(d.type() + ':' + d.message()); await (answer.ok ? d.accept() : d.dismiss()); });
+  await t.p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await t.p.fill('#edit-memo', 'LONG');
+  await t.p.fill('#edit-tag-text', 'half');
+  const lose = async () => { await delT0(t.other); await t.p.waitForTimeout(300); };
+  const shown = () => t.p.locator('#add-panel').isVisible();
+  return Object.assign(t, { msgs, answer, lose, shown });
+}
+{
+  const { c, p, msgs, lose, errs } = await openMoving();
+  await p.evaluate(() => { document.body.style.minHeight = '5000px'; window.scrollTo(0, 2000); });
+  await lose();
+  const got = await addFields(p);
+  const at = await p.evaluate(() => { const r = document.getElementById('new-url').getBoundingClientRect(); return { focus: document.activeElement.id, top: r.top, bottom: r.bottom, header: document.querySelector('.app-header').getBoundingClientRect().bottom, height: innerHeight }; });
+  check('移した内容: 全部の欄が移り、知らせの文に値が出ない', sameJson(got, MOVED) && msgs.length === 1 && msgs[0].startsWith('alert:') && !['SECRETPW', 'uid', 'LONG', 'half', 'tag1', 'grp'].some((v) => msgs[0].includes(v)) && errs.length === 0, { got, msgs, errs });
+  check('移した内容: 追加フォームが見える位置へ動き、URL 欄にフォーカスする', at.focus === 'new-url' && at.top >= at.header && at.bottom <= at.height, at);
+  await c.close();
+}
+for (const [name, close] of [['Esc', (p) => p.keyboard.press('Escape')], ['+ 追加', (p) => p.click('#toggle-add-btn')]]) {
+  const { c, p, msgs, answer, lose, shown, errs } = await openMoving();
+  await lose();
+  msgs.length = 0;
+  answer.ok = false;
+  await close(p);
+  await p.waitForTimeout(150);
+  const kept = { shown: await shown(), fields: await addFields(p), msgs: msgs.slice() };
+  check('移した内容: ' + name + ' で閉じる前に聞き、キャンセルなら何も変えない', kept.shown && sameJson(kept.fields, MOVED) && sameJson(kept.msgs, ['confirm:' + DISCARD]), kept);
+  answer.ok = true;
+  await close(p);
+  await p.waitForTimeout(150);
+  const closed = { shown: await shown(), fields: await addFields(p) };
+  check('移した内容: ' + name + ' の確認で OK なら、空にして閉じる', !closed.shown && sameJson(closed.fields, EMPTY), closed);
+  if (!(await shown())) await p.click('#toggle-add-btn');
+  await paste(p, 'Other\nhttps://other.example.org/');
+  await p.click('#add-form button[type=submit]');
+  await p.waitForTimeout(150);
+  const last = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).pop());
+  check('移した内容: ' + name + ' で破棄したあと、別のサイトの件に混ざらない', last.title === 'Other' && !last.tags.length && !last.groupName && last.loginId === null && last.loginPassword === null && last.memo === null && errs.length === 0, { last, errs });
+  // 印が下りたので、普通の書きかけは、今までどおり聞かずに閉じて残す
+  msgs.length = 0;
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-memo', 'draft');
+  await close(p);
+  await p.waitForTimeout(150);
+  const plain = { shown: await shown(), memo: await p.inputValue('#new-memo'), msgs };
+  check('移した内容: ' + name + ' で普通の書きかけは、聞かずに閉じて残す', !plain.shown && plain.memo === 'draft' && !msgs.length, plain);
+  await c.close();
+}
+{
+  const { c, p, msgs, lose } = await openMoving();
+  await lose();
+  msgs.length = 0;
+  await p.click('#new-memo');
+  await p.reload();
+  const before = msgs.slice();
+  check('移した内容: 再読み込みの前に確認が出る', before.length === 1 && before[0].startsWith('beforeunload:'), before);
+  await c.close();
+}
+{
+  const { c, p, msgs, lose, shown } = await openMoving();
+  await lose();
+  await p.click('#add-form button[type=submit]');
+  await p.waitForTimeout(150);
+  msgs.length = 0;
+  const last = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')).pop());
+  await p.reload();
+  check('移した内容: 保存したら、もう聞かない', last.loginPassword === 'SECRETPW' && sameJson(last.tags, ['tag1', 'half']) && !(await shown()) && !msgs.length, { last, msgs });
+  await c.close();
+}
+// 書きかけの判定は、どの欄に1つだけ入れても働く。キャンセルなら書きかけが残り、編集の内容は捨てる
+for (const id of [...ADD_IDS, 'chip']) {
+  const { c, p, msgs, answer, lose, errs } = await openMoving();
+  await p.click('#toggle-add-btn');
+  await p.fill(id === 'chip' ? '#new-tag-text' : '#' + id, 'typing');
+  if (id === 'chip') await p.press('#new-tag-text', 'Enter');
+  const before = await addFields(p); // URL を打つと、題が自動で入ることがある
+  answer.ok = false;
+  await lose();
+  const got = { fields: await addFields(p), forms: await p.locator('.edit-form').count(), msgs: msgs.slice() };
+  msgs.length = 0;
+  await p.click('#toggle-add-btn');
+  check('書きかけ(' + id + ')があれば、置き換えるか聞き、キャンセルなら書きかけを残す', sameJson(got.fields, before) && got.forms === 0 && got.msgs.length === 1 && got.msgs[0].startsWith('confirm:') && !msgs.length && errs.length === 0, { got, before, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, msgs, answer, lose, shown, errs } = await openMoving();
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-login-id', 'typing');
+  await p.fill('#new-tag-text', 'typed');
+  await p.press('#new-tag-text', 'Enter');
+  await lose();
+  const got = await addFields(p), focus = await p.evaluate(() => document.activeElement.id), first = msgs.slice();
+  answer.ok = false;
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(150);
+  check('書きかけ: OK なら全部の欄を置き換え、閉じる前に聞く', sameJson(got, MOVED) && focus === 'new-url' && first.length === 1 && !['SECRETPW', 'uid', 'LONG', 'half', 'typing'].some((v) => first[0].includes(v)) && msgs[1] === 'confirm:' + DISCARD && (await shown()) && errs.length === 0, { got, focus, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other, msgs, answer, errs } = await openMoving();
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-memo', 'typing');
+  answer.ok = false;
+  await other.evaluate(() => localStorage.setItem('bookmarks_data', '{broken'));
+  await p.waitForTimeout(300);
+  check('書きかけ: 保存データが読めなくなったときも、削除と言わずに聞く', msgs.length === 1 && msgs[0].startsWith('confirm:') && msgs[0].includes('保存データを読めなくなりました') && !msgs[0].includes('削除') && (await p.inputValue('#new-memo')) === 'typing' && errs.length === 0, { msgs, errs });
+  await c.close();
+}
+// 追加の重複の確認中に、編集中の件が消えても、移した内容を追加の後片付けで消さない
+{
+  const { c, p, other, errs } = await openTwo([bm(0), bm(1)]);
+  await p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.fill('#edit-memo', 'LONG');
+  await p.click('#toggle-add-btn');
+  await p.fill('#new-url', 'https://e1.example.com');
+  await p.fill('#new-title', 'dup');
+  const msgs = [];
+  p.on('dialog', async (d) => {
+    msgs.push(d.message());
+    if (msgs.length === 1) await other.evaluate(() => localStorage.setItem('bookmarks_data', JSON.stringify(JSON.parse(localStorage.getItem('bookmarks_data')).slice(1))));
+    await d.accept();
+  });
+  await p.click('#add-form button[type=submit]');
+  await p.waitForTimeout(500);
+  const got = { titles: await storedTitles(p), memo: await p.inputValue('#new-memo'), shown: await p.locator('#add-panel').isVisible(), msgs };
+  check('移した内容: 追加の確認中に移っても、消さずに開いたまま残す', sameJson(got.titles, ['T1', 'dup']) && got.memo === 'LONG' && got.shown && msgs.length === 2 && errs.length === 0, { got, errs });
+  await c.close();
+}
+{
+  const { c, p, msgs } = await openEditing('LONG');
+  await p.reload();
+  const changed = msgs.slice();
+  await p.locator('.card--list[data-card-id="i0"] [data-action="edit"]').click();
+  await p.reload();
+  check('編集中: 保存していない変更があるときだけ、再読み込みの前に確認が出る', changed.length === 1 && changed[0].startsWith('beforeunload:') && msgs.length === 1, { changed, msgs });
+  await c.close();
+}
+
+{
+  const { c, p, other, msgs, errs } = await openEditing('LONG');
+  await p.fill('#edit-title', '');
+  await other.evaluate(() => localStorage.setItem('bookmarks_data', '{broken'));
+  await p.waitForTimeout(300);
+  const memo = await p.locator('#new-memo').inputValue();
+  check('編集中: 保存データが読めなくなったら、削除と言わずに知らせて、入力を移す', memo === 'LONG' && msgs.length === 1 && msgs[0].includes('編集中の「T0」の保存データを読めなくなりました') && !msgs[0].includes('削除') && msgs[0].includes('追加フォームへ移しました') && errs.length === 0, { memo, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other, errs } = await openTwo([bm(0, { loginPassword: 'secret' }), bm(1)]);
+  p.on('dialog', (d) => d.accept());
+  await p.click('#toggle-add-btn');
+  await p.click('[data-target="new-login-password"]');
+  await p.keyboard.press('Escape');
+  await p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.fill('#edit-memo', 'LONG');
+  await delT0(other);
+  await p.waitForTimeout(300);
+  const pw = await p.locator('#new-login-password').evaluate((e) => [e.value, e.type]);
+  const label = await p.textContent('[data-target="new-login-password"]');
+  check('編集中: 追加フォームへ移したパスワードは、伏せて出す', pw[0] === 'secret' && pw[1] === 'password' && label === '表示' && errs.length === 0, { pw, label, errs });
+  await c.close();
+}
+
+// ===== 2つのタブの編集: 別のタブの保存を、聞かずに上書きしない =====
+// p と other が同じ件の編集を開き、other が先にパスワードとタグを保存する。p の保存は、ok() の答えで確認に応じる
+async function openConflict() {
+  const t = await openTwo([bm(0, { tags: ['a'], loginPassword: 'old', memo: '\r\n\r\nm' }), bm(1, { tags: ['a'] })]);
+  const { p, other } = t;
+  const answer = { ok: false }, msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await (answer.ok ? d.accept() : d.dismiss()); });
+  const edit = (q) => q.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  const tag = async (q, v) => { await q.fill('#edit-tag-text', v); await q.press('#edit-tag-text', 'Enter'); };
+  await edit(p);
+  await edit(other);
+  await p.fill('#edit-login-password', 'fromA');
+  await p.fill('#edit-memo', 'mine'); // 保存値の改行は \r\n、フォームは \n。これだけの違いは、衝突にしない
+  await tag(p, 'x');
+  await other.fill('#edit-login-password', 'fromB');
+  await tag(other, 'y');
+  await other.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(200);
+  const submit = async () => { await p.click('[data-edit-form] button[type=submit]'); await p.waitForTimeout(250); };
+  const stored = () => p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data'))[0]);
+  return Object.assign(t, { answer, msgs, submit, stored });
+}
+{
+  const { c, p, msgs, submit, stored, errs } = await openConflict();
+  await submit();
+  const s = await stored();
+  const form = (await p.$('[data-edit-form]')) ? [await p.locator('#edit-login-password').inputValue(), await p.locator('#edit-memo').inputValue()] : null;
+  check('衝突: 上書きの確認をキャンセルすると、別タブの値が残り、入力もフォームに残る', s.loginPassword === 'fromB' && JSON.stringify(form) === '["fromA","mine"]' && msgs.length === 1 && errs.length === 0, { pw: s.loginPassword, form, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, answer, msgs, submit, stored, errs } = await openConflict();
+  answer.ok = true;
+  await submit();
+  const s = await stored();
+  const m = msgs[0] || '';
+  check('衝突: OK なら上書きし、タグは両方残る。確認の文は項目名だけ', s.loginPassword === 'fromA' && s.memo === 'mine' && JSON.stringify(s.tags) === '["a","y","x"]' && msgs.length === 1 && m.includes('パスワード') && !['メモ', 'fromA', 'fromB'].some((w) => m.includes(w)) && (await p.$('[data-edit-form]')) === null && errs.length === 0, { s, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other, errs } = await openTwo([bm(0, { tags: ['old'] })]);
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.accept(); });
+  await p.click('[data-action="edit"]');
+  await p.fill('#edit-tag-text', 'x');
+  await p.press('#edit-tag-text', 'Enter');
+  await other.click('#tag-manage-open-btn');
+  await other.click('[data-manage-tab="tag"]');
+  await other.click('[data-action="edit-tag"]');
+  await other.fill('.tag-rename-input', 'new');
+  await other.press('.tag-rename-input', 'Enter');
+  await other.click('[data-action="apply-rename"]');
+  await p.waitForTimeout(200);
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(250);
+  const tags = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data'))[0].tags);
+  check('衝突: 別タブで改名したタグは、古い名前に戻らない(確認も出ない)', JSON.stringify(tags) === '["new","x"]' && msgs.length === 0 && errs.length === 0, { tags, msgs, errs });
+  await c.close();
+}
+
+// p と other が同じ件の編集を開き、p が mine を入れたあと、other が theirs を保存する
+async function openBoth(data, sel, theirs, mine) {
+  const t = await openTwo(data);
+  const edit = (q) => q.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  const save = async (q) => { await q.click('[data-edit-form] button[type=submit]'); await t.p.waitForTimeout(250); };
+  await edit(t.p);
+  await edit(t.other);
+  await t.p.fill(sel, mine); // 先に入力して、下書きを作る(入力前だと、フォームは別タブの値で取り直される)
+  await t.other.fill(sel, theirs);
+  await save(t.other);
+  const stored = () => t.p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data'))[0]);
+  return Object.assign(t, { edit, save, stored });
+}
+{
+  const { c, p, save, stored, errs } = await openBoth([bm(0, { memo: '10\n20' }), bm(1)], '#edit-memo', '1020', 'x');
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.dismiss(); });
+  await save(p);
+  const memo = (await stored()).memo;
+  check('衝突: 別タブがメモの改行だけを変えても、上書きの前に聞く', memo === '1020' && msgs.length === 1 && msgs[0].includes('メモ') && errs.length === 0, { memo, msgs, errs });
+  await c.close();
+}
+{
+  const { c, p, other, edit, save, stored, errs } = await openBoth([bm(0), bm(1)], '#edit-memo', 'B1', 'mine');
+  const msgs = [];
+  p.on('dialog', async (d) => {
+    msgs.push(d.message());
+    if (msgs.length > 1) return d.dismiss();
+    await edit(other); // 確認を出している間に、同じ項目をさらに変える
+    await other.fill('#edit-memo', 'B2');
+    await save(other);
+    await d.accept();
+  });
+  await save(p);
+  await p.waitForTimeout(500);
+  const memo = (await stored()).memo;
+  check('衝突: 確認の間にさらに変わったら、もう一度聞き、キャンセルなら別タブの値が残る', memo === 'B2' && msgs.length === 2 && errs.length === 0, { memo, msgs, errs });
+  await c.close();
+}
+
+// 衝突の確認は、URL・タイトル・グループ・ログインID でも出る。両方が同じ値なら聞かない
+for (const [sel, key, label, theirs, mine] of [
+  ['#edit-url', 'url', 'URL', 'https://theirs.example.com', 'https://mine.example.com'],
+  ['#edit-title', 'title', 'タイトル', 'theirs', 'mine'],
+  ['#edit-group-text', 'groupName', 'グループ', 'theirs', 'mine'],
+  ['#edit-login-id', 'loginId', 'ログインID', 'theirs', 'mine'],
+]) {
+  const got = {};
+  for (const [name, value] of [['違う値', mine], ['同じ値', theirs]]) {
+    const { c, p, save, stored, errs } = await openBoth([bm(0, { groupName: 'g', loginId: 'id' }), bm(1)], sel, theirs, value);
+    const msgs = [];
+    p.on('dialog', async (d) => { msgs.push(d.message()); await d.dismiss(); });
+    await save(p);
+    got[name] = { value: (await stored())[key], msgs, forms: await p.locator('.edit-form').count(), errs };
+    await c.close();
+  }
+  const a = got['違う値'], b = got['同じ値'];
+  check('衝突(' + label + '): 聞いて、キャンセルなら別タブの値と入力が残る。同じ値なら聞かない',
+    a.value === theirs && a.forms === 1 && sameJson(a.msgs, ['別のタブで、' + label + 'が変更されています。入力した内容で上書きしますか?キャンセルすると、保存せずに入力を残します。']) && !a.errs.length &&
+    b.value === theirs && b.forms === 0 && !b.msgs.length && !b.errs.length, got);
+}
+{
+  const { c, p, other, errs } = await openTwo([bm(0, { tags: ['a', 'b'] }), bm(1)]);
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.accept(); });
+  for (const q of [p, other]) await q.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.click('#edit-tag-chips [data-name="a"]');
+  await other.fill('#edit-tag-text', 'y');
+  await other.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(250);
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(250);
+  const tags = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data'))[0].tags);
+  check('衝突: タグは、外した分も当たり、別タブが足した分は残る', sameJson(tags, ['b', 'y']) && !msgs.length && !errs.length, { tags, msgs, errs });
+  await c.close();
+}
+
+// URL の題は URL と分ける(同じ URL の2行、URL で始まる題)
+for (const [name, text, url, title] of [
+  ['貼り付け: 題が URL と同じでも分ける', 'https://a.example.com/x\nhttps://a.example.com/x', 'https://a.example.com/x', 'https://a.example.com/x'],
+  ['貼り付け: URL で始まる題は分ける', 'https://a.example.com の話\nhttps://b.example.com', 'https://b.example.com', 'https://a.example.com の話'],
+  ['貼り付け: 違いが末尾の / だけでも分ける', 'https://a.example.com/docs\nhttps://a.example.com/docs/', 'https://a.example.com/docs/', 'https://a.example.com/docs'],
+  ['貼り付け: 違いが # 以降だけでも分ける', 'https://a.example.com/docs\nhttps://a.example.com/docs/#top', 'https://a.example.com/docs/#top', 'https://a.example.com/docs'],
+]) {
+  await freshAddForm(page);
+  await paste(page, text);
+  const got = await fields(page);
+  check(name, got.url === url && got.title === title, got);
+}
+
+for (const text of ['https://a.example.com/x\nhttps://a.example.com/y', '\\\\srv\\a#1\n\\\\srv\\a#2']) { // パスの # は、ただの文字
+  await freshAddForm(page);
+  check('貼り付け: 別々の URL の2行は分けない ' + JSON.stringify(text), (await paste(page, text)) === false, await fields(page));
+}
+
+// 社内向けのホスト名は、末尾のドットや localhost・home.arpa でも Google に送らない
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const from = googleReqs.length;
+  const hosts = ['nas.local.', 'intranet.', 'nas.home.arpa', 'app.localhost', 'nas.local', '10.0.0.1', 'ok.example.com'];
+  await open(p, hosts.map((h, i) => bm(i, { url: 'http://' + h, scheme: 'http', domain: h })));
+  for (let i = 0; i < 60 && googleReqs.length === from; i++) await p.waitForTimeout(50);
+  await p.waitForTimeout(300);
+  const domains = [...new Set(googleReqs.slice(from).map((u) => new URL(u).searchParams.get('domain')))];
+  check('ファビコン: 末尾のドット・localhost・home.arpa も送らない', JSON.stringify(domains) === '["ok.example.com"]', domains);
+  await c.close();
+}
+
+// 開けない URL は保存しない。以前の版で保存した件は、URL を変えなければ編集できる
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0, { url: 'https://' })]);
+  const stored = () => p.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+  const added = {};
+  for (const u of ['https://', 'https://a b', 'http://%zz', 'https://ok.example.com/My Page']) {
+    const n = (await stored()).length;
+    await add(p, ' ', u);
+    await p.waitForTimeout(150); // 重複の確認は非同期なので、保存を待ってから数える
+    added[u] = (await stored()).length - n;
+    if (await p.locator('#add-panel').isVisible()) await p.click('#toggle-add-btn');
+  }
+  await p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.fill('#edit-memo', 'z');
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(200);
+  const all = await stored();
+  check('開けない URL は保存せず、パスの空白は通す', Object.values(added).join() === '0,0,0,1' && all.every((b) => b.title), { added, titles: all.map((b) => b.title) });
+  check('以前の版で保存した https:// の件は、メモだけを直せる', all.find((b) => b.id === 'i0').memo === 'z', all[0]);
+  await p.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.fill('#edit-title', ' ');
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(200);
+  const old = (await stored()).find((b) => b.id === 'i0');
+  check('以前の版で保存した https:// の件は、題を空白にすると URL が題になる', old.title === 'https://', old);
+  await add(p, ' ', 'https://ex.com\\My Page');
+  await p.waitForTimeout(150);
+  check('ホスト名の後ろが \\ の URL は、パスの空白があっても追加できる', (await stored()).some((b) => b.url === 'https://ex.com\\My Page'), await stored());
+  await c.close();
+}
+
+// URL を断る文は、追加と編集で同じで、理由と合う
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0)]);
+  await p.evaluate(() => { window.alerts = []; window.alert = (m) => window.alerts.push(m); });
+  await add(p, 'x', 'https://a b');
+  await p.click('[data-action="edit"]');
+  await p.fill('#edit-url', 'https://a b');
+  await p.click('[data-edit-form] button[type=submit]');
+  const alerts = await p.evaluate(() => window.alerts);
+  const want = 'このURLは使えません。http:// / https:// / file:/// / UNC パス(\\\\server\\share)のいずれかで始まり、ホスト名が正しいか(空白がないか)を確かめてください。';
+  check('開けない URL を断る文は、追加と編集で同じ', sameJson(alerts, [want, want]), alerts);
+  await open(p, []);
+  await add(p, ' ', 'file:///');
+  await p.waitForTimeout(150);
+  const root = await p.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+  check('題なしの file:/// を追加しても、題は空にならない', root.length === 1 && !!root[0].title.trim(), root);
+  await c.close();
+}
+
+// 別のタブが URL を直しても、URL を触っていない編集は保存できる。題を消したときは、直した URL から題を付ける
+{
+  const { c, p, other, errs } = await openTwo([bm(0, { url: 'https://', domain: null }), bm(1)]);
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.accept(); });
+  for (const q of [p, other]) await q.click('.card--list[data-card-id="i0"] [data-action="edit"]');
+  await p.fill('#edit-memo', 'mine');
+  await p.fill('#edit-title', ' ');
+  await other.fill('#edit-url', '\\\\srv\\share\\fixed.txt');
+  await other.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(250);
+  await p.click('[data-edit-form] button[type=submit]');
+  await p.waitForTimeout(250);
+  const b = await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data'))[0]);
+  check('編集: URL を触っていなければ、URL は検査せず、別のタブが直した値を残す', b.url === '\\\\srv\\share\\fixed.txt' && b.scheme === 'unc' && b.memo === 'mine' && b.title === 'fixed.txt' && !msgs.length && !errs.length, { b, msgs, errs });
+  await c.close();
+}
+
+// インポートは、以前の版で保存した http(s):// の件を落とさない(パスワードごと失われるため)
+{
+  const { c, p, errs } = await openTwo([bm(0)]);
+  const msgs = [];
+  p.on('dialog', async (d) => { msgs.push(d.message()); await d.accept(); });
+  const list = [bm(1, { url: 'https://', title: '', loginPassword: 'P1' }), bm(2, { url: 'HTTP://my router/', title: 'Router', loginPassword: 'P2' }), bm(3, { url: 'javascript:alert(1)' }), bm(4, { url: 'https:/x' })];
+  await p.setInputFiles('#import-file', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 4, bookmarks: list })) });
+  await p.waitForTimeout(400);
+  const got = (await p.evaluate(() => JSON.parse(localStorage.getItem('bookmarks_data')))).map((b) => [b.url, b.title, b.scheme, b.loginPassword]);
+  check('インポート: http(s):// の件は受け入れ、javascript: などは除く', sameJson(got, [['https://', 'https://', 'https', 'P1'], ['HTTP://my router/', 'Router', 'http', 'P2']]) && msgs.length === 1 && msgs[0].includes('2 件は除外') && !errs.length, { got, msgs, errs });
+  await c.close();
+}
+
+// 開いた記録がとても多い件を取り込んでも、一覧が出る
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const errs = [];
+  p.on('pageerror', (e) => errs.push(e.message));
+  await open(p, [bm(0)]);
+  const json = JSON.stringify([bm(0, { opens: Array(130000).fill(Date.now() - 1000) })]);
+  await p.setInputFiles('#import-file', { name: 'opens.json', mimeType: 'application/json', buffer: Buffer.from(json) });
+  await p.waitForTimeout(1000);
+  await p.reload();
+  await p.waitForTimeout(200);
+  const cards = await p.locator('.card--list').count();
+  const opens = await p.evaluate((k) => (JSON.parse(localStorage.getItem(k))[0].opens || []).length, KEY);
+  check('開いた記録が13万件でも一覧が出る', cards === 1 && opens === 130000 && errs.length === 0, { cards, opens, errs });
+  await c.close();
+}
+
+// 共有フォルダ・file: の件は、メモがあってもパスを出す
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  const path = '\\\\srv\\share\\a.html';
+  await open(p, [bm(0, { title: 'Google', memo: '検索', url: path, scheme: 'unc', domain: null })]);
+  const sub = await p.textContent('.row-memo-preview');
+  check('共有フォルダの件は、パスとメモの両方を出す', sub === '検索 — ' + path, sub);
+  await c.close();
+}
+
+// リスト表示は1行で切るので、共有パスが長くてもメモが欄の中に見える
+{
+  const c = await browser.newContext({ viewport: { width: 960, height: 900 } });
+  const p = await c.newPage();
+  const path = '\\\\srv\\share\\' + 'very-long-folder-name\\'.repeat(10) + 'a.html';
+  await open(p, [bm(0, { memo: '検索', url: path, scheme: 'unc', domain: null })]);
+  await p.evaluate(() => localStorage.setItem('bookmarks_layout', 'list'));
+  await p.reload();
+  const at = await p.$eval('.row-memo-preview', (el) => {
+    const node = el.firstChild, start = node.textContent.indexOf('検索'), range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + 2);
+    const m = range.getBoundingClientRect(), box = el.getBoundingClientRect();
+    return { left: m.left, right: m.right, boxLeft: box.left, boxRight: box.right, cut: el.scrollWidth > el.clientWidth };
+  });
+  check('リスト表示: 長い共有パスでも、メモが欄の中に見える', at.cut && at.left >= at.boxLeft && at.right <= at.boxRight, at);
+  await c.close();
+}
+
+// 幅が狭いときは、選んだ件の詳細を見える位置へ動かす。広いときは動かさない
+{
+  const at = {};
+  for (const width of [960, 1440]) {
+    const c = await browser.newContext({ viewport: { width, height: 900 } });
+    const p = await c.newPage();
+    await open(p, Array.from({ length: 40 }, (_, i) => bm(i, i ? {} : { memo: Array(60).fill('行').join('\n') })));
+    await p.locator('.card--list').first().click({ position: { x: 3, y: 60 } });
+    await p.waitForTimeout(100);
+    at[width] = await p.evaluate(() => ({
+      title: Math.round(document.querySelector('.detail-title').getBoundingClientRect().top),
+      header: Math.round(document.querySelector('.app-header').getBoundingClientRect().bottom),
+      scroll: Math.round(scrollY),
+    }));
+    await c.close();
+  }
+  check('幅960pxでは詳細の題がヘッダーの下の画面内に来て、1440pxではスクロールしない', at[960].title >= at[960].header && at[960].title < 900 && at[1440].scroll === 0, at);
+}
+
+// アイコンは、画面の近くのぶんだけ取りに行く
+{
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  let reqs = 0;
+  await c.route('https://www.google.com/**', (r) => { reqs++; return r.abort(); });
+  const p = await c.newPage();
+  await open(p, Array.from({ length: 300 }, (_, i) => bm(i)));
+  await p.waitForTimeout(600);
+  check('ファビコン: 300件を一度に取りに行かない', reqs > 0 && reqs < 200, reqs);
+  await c.close();
+}
+
+// リスト表示の検索は、件数が多くても1文字ごとに固まらない(「+N」の計算をまとめて行う)
+{
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const p = await c.newPage();
+  await open(p, Array.from({ length: 1000 }, (_, i) => bm(i, { tags: ['長いタグ名その' + i % 7, 'もう一つのタグ' + i % 5, 'さらに長い名前のタグ' + i % 3] })));
+  await p.click('#layout-list-btn');
+  const ms = await p.evaluate(() => {
+    const input = document.getElementById('search-input');
+    return ['t', '', 't'].map((v) => {
+      input.value = v;
+      const start = performance.now();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.body.offsetHeight; // 配置の計算まで含めて測る
+      return Math.round(performance.now() - start);
+    });
+  });
+  check('リスト: 1000件で検索しても固まらない', Math.max(...ms) < 1500, ms);
+  await c.close();
+}
+
+// 改名でも、区切り文字を含む名前は作れない(断っても、入力は残る。既存の名前の表記直しは通る)
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0, { tags: ['a', 'p,q'] })]);
+  await p.evaluate(() => { window.alerts = 0; window.alert = () => { window.alerts++; }; });
+  await p.click('#tag-manage-open-btn');
+  await p.click('[data-manage-tab="tag"]');
+  const tags = () => p.evaluate((k) => JSON.parse(localStorage.getItem(k))[0].tags, KEY);
+  const rename = async (key, name) => {
+    await p.click('[data-action="edit-tag"][data-tag="' + key + '"]');
+    await p.fill('.tag-rename-input', name);
+    await p.press('.tag-rename-input', 'Enter');
+    const apply = p.locator('[data-action="apply-rename"]');
+    if (await apply.count()) await apply.click();
+  };
+  await rename('a', 'x,y');
+  const kept = await p.locator('.tag-rename-input').evaluateAll((els) => els.map((e) => e.value));
+  const refused = { tags: await tags(), alerts: await p.evaluate(() => window.alerts), kept };
+  check('改名: 区切り文字を含む名前は断り、入力を残す', JSON.stringify(refused) === JSON.stringify({ tags: ['a', 'p,q'], alerts: 1, kept: ['x,y'] }), refused);
+  if (kept.length) await p.click('[data-action="cancel-tag-edit"]');
+  await rename('p,q', 'P,Q');
+  check('改名: 区切り文字を含む既存の名前の、表記直しは通る', (await tags()).includes('P,Q'), await tags());
+  await rename('a', 'p,q');
+  check('改名: 別のタグから、区切り文字を含む既存の名前への統合は通る', JSON.stringify(await tags()) === '["P,Q"]', await tags());
+  await c.close();
+}
+
+// 絞り込み中に追加した件が、一覧に出る(検索語に合う件なら、検索は残る)
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0, { tags: ['a'] })]);
+  await pickTag(p, 'a');
+  await add(p, 'new');
+  const shown = await titles(p);
+  check('追加: 絞り込み中でも、追加した件が出る', shown.includes('new'), shown);
+  await p.fill('#search-input', 'new');
+  await add(p, 'new2');
+  const after = { search: await p.inputValue('#search-input'), titles: await titles(p) };
+  check('追加: 検索語に合う件なら、検索が残る', after.search === 'new' && after.titles.includes('new2'), after);
+  await pickTag(p, 'a');
+  await p.fill('#search-input', 'new');
+  await add(p, 'new3');
+  const both = { search: await p.inputValue('#search-input'), titles: await titles(p) };
+  check('追加: 絞り込みで隠れても、合っている検索語は消さない', both.search === 'new' && both.titles.includes('new3'), both);
+  await c.close();
+}
+
+// 追加した件が見えないとき、合わない絞り込み・検索だけを外す
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  for (const [name, title, tag, group, want] of [
+    ['検索語だけが合わない', 'zebra', 'a', 'g', ['a', 'g', '']],
+    ['タグだけが合わない', 'apple2', 'b', 'g', [null, 'g', 'apple']],
+    ['グループだけが合わない', 'apple2', 'a', 'h', ['a', null, 'apple']],
+    ['すべて合う', 'apple2', 'a', 'g', ['a', 'g', 'apple']],
+  ]) {
+    await open(p, [bm(0, { title: 'apple', tags: ['a'], groupName: 'g' }), bm(1)]);
+    await pickTag(p, 'a');
+    await p.click('#group-filter-btn');
+    await p.click('#group-popover [data-filter-key="g"]');
+    await p.keyboard.press('Escape');
+    await p.fill('#search-input', 'apple');
+    await p.click('#toggle-add-btn');
+    await p.fill('#new-url', 'https://new.example.com');
+    await p.fill('#new-title', title);
+    await p.fill('#new-tag-text', tag);
+    await p.fill('#new-group-text', group);
+    await p.click('#add-form button[type=submit]');
+    const status = await p.$eval('#filter-status', (e) => e.hidden ? '' : e.textContent);
+    const got = { status, search: await p.inputValue('#search-input'), titles: await titles(p) };
+    check('追加: ' + name + 'とき、ほかの絞り込みと検索は残る', status.includes('タグ: a') === (want[0] !== null) && status.includes('グループ: g') === (want[1] !== null) && got.search === want[2] && got.titles.includes(title), got);
+  }
+  await c.close();
+}
+
+// チェックを押したあとも、/ で検索欄へ移る
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0)]);
+  await p.click('#select-toggle-btn');
+  await p.click('.row-check');
+  await p.keyboard.press('/');
+  const active = await p.evaluate(() => document.activeElement.id);
+  check('ショートカット: チェックのあとの / で、検索欄へ移る', active === 'search-input', active);
+  await c.close();
+}
+
+// タグ欄に空白だけを打って Enter しても、「保存していない変更」にはならない
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0)]);
+  await p.evaluate(() => { window.asked = 0; window.confirm = () => { window.asked++; return false; }; });
+  await p.click('[data-action="edit"]');
+  await p.fill('#edit-tag-text', '  ');
+  await p.press('#edit-tag-text', 'Enter');
+  await p.keyboard.press('Escape');
+  const after = { asked: await p.evaluate(() => window.asked), forms: await p.locator('.edit-form').count() };
+  check('タグ欄の空白だけの Enter は、変更にしない', after.asked === 0 && after.forms === 0, after);
+  await c.close();
+}
+
+// 破棄の確認中に、別のタブがその件を削除しても、破棄した内容は追加フォームへ移さない
+{
+  const c = await browser.newContext();
+  const p = await c.newPage();
+  await open(p, [bm(0)]);
+  await p.reload(); // open() が差し替えた confirm・alert を戻す
+  const q = await c.newPage();
+  await open(q, undefined);
+  const dialogs = [];
+  p.on('dialog', async (d) => {
+    dialogs.push(d.type());
+    if (d.type() === 'confirm') await q.evaluate((k) => localStorage.setItem(k, '[]'), KEY);
+    await d.accept();
+  });
+  await p.click('[data-action="edit"]');
+  await p.fill('#edit-memo', 'secret memo');
+  await p.fill('#edit-login-password', 'secret');
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(300);
+  const left = { dialogs, memo: await p.inputValue('#new-memo'), password: await p.inputValue('#new-login-password'), url: await p.inputValue('#new-url') };
+  check('破棄に同意した内容は、追加フォームへ移さない', JSON.stringify(left) === JSON.stringify({ dialogs: ['confirm'], memo: '', password: '', url: '' }), left);
   await c.close();
 }
 
